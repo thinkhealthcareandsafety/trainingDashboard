@@ -151,7 +151,6 @@ export function LogisticsFollowUps() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-3">
         <input className="h-11 w-full max-w-sm rounded-full border border-line bg-surface px-5 text-[14px] text-ink placeholder:text-muted focus:border-brand focus:outline-none focus:ring-4 focus:ring-brand/15" placeholder="Search a customer, PO number or item" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />
-        {data?.mail.connected && <button type="button" onClick={() => void checkNow()} disabled={checking} className="press h-11 shrink-0 rounded-full bg-brand px-5 text-[13.5px] font-semibold text-brand-ink hover:brightness-110 disabled:opacity-60" title={`Look for new POs in ${MAILBOX}`}>{checking ? <Busy text="Checking…" /> : `Check ${MAILBOX}`}</button>}
         {data?.canMake && <>
           <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading} className="press h-11 shrink-0 rounded-full bg-surface px-5 text-[13.5px] font-semibold text-ink shadow-card hover:bg-surface-2 disabled:opacity-60" title="A PO that came another way (WhatsApp, hand delivery): PDF or photo">{uploading ? <Busy text="Reading…" /> : "Add a PO"}</button>
           <input ref={fileRef} type="file" accept="application/pdf,.pdf,image/jpeg,image/png,.jpg,.jpeg,.png" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void upload(f); }} />
@@ -160,6 +159,12 @@ export function LogisticsFollowUps() {
         {note && <span className="text-[13px] text-muted" role="status">{note}</span>}
       </div>
       {data && !data.mail.connected && <ConnectMailbox onDone={() => void load()} />}
+      {data?.mail.connected && (
+        <p className="flex flex-wrap items-center gap-x-2 text-[12.5px] text-muted">
+          <span>POs from {MAILBOX}{data.mail.at ? ` · checked ${(() => { const m = Math.max(0, Math.round((Date.now() - Date.parse(data.mail.at)) / 60_000)); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; })()}` : ""}</span>
+          <button type="button" onClick={() => void checkNow()} disabled={checking} className="press rounded-full px-2 py-0.5 font-semibold text-brand hover:bg-brand-soft" title={`Look for new POs in ${MAILBOX}`}>{checking ? <Busy text="Checking…" /> : "Check now"}</button>
+        </p>
+      )}
       {data && <SureshipBar s={data.sureship} onDone={() => load(false)} />}
       {data?.mail.error && <p className="rounded-xl bg-medium-bg px-4 py-3 text-[13px] text-ink-2">{MAILBOX}: {data.mail.error}</p>}
       {error && <p className="rounded-xl bg-high-bg px-4 py-3 text-[13px] text-high">{error}</p>}
