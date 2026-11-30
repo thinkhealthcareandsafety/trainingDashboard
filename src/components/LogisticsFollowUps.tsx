@@ -7,7 +7,7 @@ import { AFTER_STEPS, PO_STEPS, orderShipState, shipState, stockNote, stockState
 import { zohoUrl } from "@/lib/zohoLinks";
 import { useSession } from "@/lib/session";
 import { isAdmin } from "@/lib/roles";
-import { Skeleton, toneOf } from "./ui";
+import { Skeleton } from "./ui";
 
 /*
  * Logistics Follow-ups (owner, 30 Nov). Every purchase order that came to po@thinkhealth.in (or was added by hand),
@@ -55,7 +55,7 @@ const mainBtn = `${btn} bg-brand text-brand-ink hover:brightness-110`;
 const softBtn = `${btn} bg-surface text-ink shadow-card hover:bg-surface-2`;
 const field = "h-9 rounded-lg border border-line bg-surface px-3 text-[13.5px] text-ink placeholder:text-muted focus:border-brand focus:outline-none focus:ring-4 focus:ring-brand/15";
 
-export function LogisticsFollowUps() {
+export function LogisticsFollowUps({ tabs }: { tabs?: React.ReactNode } = {}) {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState("");
   const [q, setQ] = useState("");
@@ -147,42 +147,120 @@ export function LogisticsFollowUps() {
     return c;
   }, [data]);
 
+  // The PO open on the right (lg) / full screen (phone). Remembered while the page is open.
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [wide, setWide] = useState(true);
+  useEffect(() => {
+    const m = window.matchMedia("(min-width: 1024px)");
+    const on = () => setWide(m.matches);
+    on(); m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  const flat = useMemo(() => groups.flatMap((g) => g.pos), [groups]);
+  const current = flat.find((p) => p._id === openId) ?? (wide ? flat[0] : undefined);
+  // The two panes fill the screen below the toolbar; each scrolls by itself.
+  const paneRef = useRef<HTMLDivElement>(null);
+  const [paneH, setPaneH] = useState<number | null>(null);
+  useEffect(() => {
+    if (!wide) { setPaneH(null); return; }
+    const fit = () => { const el = paneRef.current; if (el) setPaneH(Math.max(420, Math.round(window.innerHeight - el.getBoundingClientRect().top - 16))); };
+    fit();
+    window.addEventListener("resize", fit);
+    const t = setTimeout(fit, 300);
+    return () => { window.removeEventListener("resize", fit); clearTimeout(t); };
+  }, [wide, data, error, note]);
+
+  const ago = (iso?: string) => { if (!iso) return ""; const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000)); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
+  const chips = data ? ([["", "All", data.pos.length], ...PO_STEPS.filter((x) => x.key !== "received" || counts.get("received")).map((x) => [x.key, x.label, counts.get(x.key) ?? 0]), ["sureship", AFTER_STEPS, counts.get("sureship") ?? 0], ["attention", "Needs attention", counts.get("attention") ?? 0], ["delivered", "Delivered", counts.get("delivered") ?? 0]] as [string, string, number][]) : [];
+
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center gap-3">
-        <input className="h-11 w-full max-w-sm rounded-full border border-line bg-surface px-5 text-[14px] text-ink placeholder:text-muted focus:border-brand focus:outline-none focus:ring-4 focus:ring-brand/15" placeholder="Search a customer, PO number or item" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />
+    <div className="space-y-3">
+      {/* One row: tabs, search, Add a PO; on the right where the POs and shipments come from. */}
+      <div className="flex flex-wrap items-center gap-2">
+        {tabs}
+        <input className="h-10 w-full min-w-0 rounded-full border border-line bg-surface px-4 text-[13.5px] text-ink placeholder:text-muted focus:border-brand focus:outline-none focus:ring-4 focus:ring-brand/15 sm:w-64" placeholder="Search customer, PO or item" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />
         {data?.canMake && <>
-          <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading} className="press h-11 shrink-0 rounded-full bg-surface px-5 text-[13.5px] font-semibold text-ink shadow-card hover:bg-surface-2 disabled:opacity-60" title="A PO that came another way (WhatsApp, hand delivery): PDF or photo">{uploading ? <Busy text="Reading…" /> : "Add a PO"}</button>
+          <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading} className="press h-10 shrink-0 rounded-full bg-surface px-4 text-[13px] font-semibold text-ink shadow-card hover:bg-surface-2 disabled:opacity-60" title="A PO that came another way (WhatsApp, hand delivery): PDF or photo">{uploading ? <Busy text="Reading…" /> : "+ Add a PO"}</button>
           <input ref={fileRef} type="file" accept="application/pdf,.pdf,image/jpeg,image/png,.jpg,.jpeg,.png" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void upload(f); }} />
         </>}
-        <button type="button" aria-pressed={hidden} onClick={() => setHidden(!hidden)} className={`press h-11 shrink-0 rounded-full px-4 text-[13.5px] font-medium ${hidden ? "bg-brand-soft text-brand" : "text-muted hover:bg-surface hover:text-ink"}`}>{hidden ? "Hide removed" : "Show removed"}</button>
-        {note && <span className="text-[13px] text-muted" role="status">{note}</span>}
+        <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted">
+          {data?.mail.connected && (
+            <span className="inline-flex items-center gap-1" title={`New POs are read from ${MAILBOX}`}>
+              <span className="size-1.5 rounded-full bg-low" aria-hidden />po@ · {ago(data.mail.at) || "not yet"}
+              <button type="button" onClick={() => void checkNow()} disabled={checking} className="press rounded-full px-1.5 py-0.5 font-semibold text-brand hover:bg-brand-soft" title={`Look for new POs in ${MAILBOX} now`}>{checking ? <Spinner size={11} /> : "Check"}</button>
+            </span>
+          )}
+          {data && <SureshipBar s={data.sureship} onDone={() => load(false)} />}
+          <button type="button" aria-pressed={hidden} onClick={() => setHidden(!hidden)} className={`press rounded-full px-1.5 py-0.5 ${hidden ? "font-semibold text-brand" : "hover:text-ink"}`}>{hidden ? "Hide removed" : "Removed"}</button>
+        </div>
       </div>
+      {note && <p className="text-[12.5px] text-muted" role="status">{note}</p>}
       {data && !data.mail.connected && <ConnectMailbox onDone={() => void load()} />}
-      {data?.mail.connected && (
-        <p className="flex flex-wrap items-center gap-x-2 text-[12.5px] text-muted">
-          <span>POs from {MAILBOX}{data.mail.at ? ` · checked ${(() => { const m = Math.max(0, Math.round((Date.now() - Date.parse(data.mail.at)) / 60_000)); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; })()}` : ""}</span>
-          <button type="button" onClick={() => void checkNow()} disabled={checking} className="press rounded-full px-2 py-0.5 font-semibold text-brand hover:bg-brand-soft" title={`Look for new POs in ${MAILBOX}`}>{checking ? <Busy text="Checking…" /> : "Check now"}</button>
-        </p>
-      )}
-      {data && <SureshipBar s={data.sureship} onDone={() => load(false)} />}
-      {data?.mail.error && <p className="rounded-xl bg-medium-bg px-4 py-3 text-[13px] text-ink-2">{MAILBOX}: {data.mail.error}</p>}
-      {error && <p className="rounded-xl bg-high-bg px-4 py-3 text-[13px] text-high">{error}</p>}
-      {data && data.pos.length > 0 && (
-        <div className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1 pb-1" role="group" aria-label="Show POs at">
-          {([["", "All", data.pos.length], ...PO_STEPS.filter((x) => x.key !== "received" || counts.get("received")).map((x) => [x.key, x.label, counts.get(x.key) ?? 0]), ["sureship", AFTER_STEPS, counts.get("sureship") ?? 0], ["attention", "Needs attention", counts.get("attention") ?? 0], ["delivered", "Delivered", counts.get("delivered") ?? 0]] as [string, string, number][]).map(([k, label, n]) => (
-            <button key={k} type="button" aria-pressed={stepFilter === k} onClick={() => setStepFilter(k as Stage | "")} className={`num h-9 shrink-0 whitespace-nowrap rounded-full px-3.5 text-[12.5px] font-semibold ${stepFilter === k ? "bg-brand-soft text-brand ring-1 ring-brand/40" : k === "attention" && n > 0 ? "bg-high-bg text-high" : "bg-surface text-ink-2 shadow-card hover:bg-surface-2"} ${n === 0 && stepFilter !== k ? "opacity-50" : ""}`}>{label} · {n}</button>
+      {data?.mail.error && <p className="rounded-xl bg-medium-bg px-4 py-2.5 text-[13px] text-ink-2">{MAILBOX}: {data.mail.error}</p>}
+      {error && <p className="rounded-xl bg-high-bg px-4 py-2.5 text-[13px] text-high">{error}</p>}
+      {data && data.pos.length > 0 && (!current || wide) && (
+        <div className="no-scrollbar -mx-1 flex gap-1.5 overflow-x-auto px-1" role="group" aria-label="Show POs at">
+          {chips.map(([k, label, n]) => (
+            <button key={k} type="button" aria-pressed={stepFilter === k} onClick={() => setStepFilter(k as Stage | "")} className={`num h-8 shrink-0 whitespace-nowrap rounded-full px-3 text-[12px] font-semibold ${stepFilter === k ? "bg-brand-soft text-brand ring-1 ring-brand/40" : k === "attention" && n > 0 ? "bg-high-bg text-high" : "bg-surface text-ink-2 shadow-card hover:bg-surface-2"} ${n === 0 && stepFilter !== k ? "hidden sm:inline-flex sm:items-center sm:opacity-45" : ""}`}>{label} · {n}</button>
           ))}
         </div>
       )}
-      {!data ? <Skeleton className="h-[420px]" /> : groups.length === 0 ? (
+      {!data ? <Skeleton className="h-[420px]" /> : flat.length === 0 ? (
         <p className="card p-6 text-[14px] text-muted">{s || stepFilter ? "Nothing matches." : data.mail.connected ? `No POs yet. New PDFs sent to ${MAILBOX} show here.` : `No POs yet. Once ${MAILBOX} is connected, PDFs sent there show here; or add one with "Add a PO".`}</p>
       ) : (
-        <div className="space-y-4">
-          {groups.map((g) => <Group key={g.key} name={g.name} pos={g.pos} open={Boolean(s) || groups.length <= 3 || g.key === "?"} canMake={data.canMake} needItems={needItems} items={items} onChange={() => load(false)} />)}
+        <div ref={paneRef} className="lg:grid lg:grid-cols-[minmax(260px,320px)_minmax(0,1fr)] lg:gap-4" style={paneH ? { height: paneH } : undefined}>
+          {(wide || !current) && (
+            <nav className="card no-scrollbar overflow-y-auto lg:h-full" aria-label="POs">
+              {groups.map((g) => (
+                <div key={g.key}>
+                  <p className="sticky top-0 z-10 truncate border-b border-line/70 bg-surface/95 px-4 py-2 text-[11.5px] font-semibold uppercase tracking-wide text-muted backdrop-blur" title={g.name}>{g.name}</p>
+                  <ul>
+                    {g.pos.map((p) => <PoRow key={p._id} po={p} on={current?._id === p._id} onOpen={() => setOpenId(p._id)} />)}
+                  </ul>
+                </div>
+              ))}
+            </nav>
+          )}
+          {current && (
+            <section className="card no-scrollbar overflow-y-auto lg:h-full" aria-label="The PO">
+              {!wide && <button type="button" onClick={() => setOpenId(null)} className="press m-3 mb-0 inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold text-brand hover:bg-brand-soft">← All POs</button>}
+              <PoCard key={current._id} po={current} canMake={data.canMake} needItems={needItems} items={items} onChange={() => load(false)} />
+            </section>
+          )}
         </div>
       )}
     </div>
+  );
+}
+
+/** Where an order stands, in a few words and a colour (the list's rows). */
+function stagePill(p: PoView): { label: string; cls: string } {
+  const st = stageOf(p);
+  if (st === "attention") return { label: `Needs attention: ${orderShipState(p.ships)?.why ?? ""}`, cls: "bg-high-bg text-high" };
+  if (st === "delivered") return { label: "Delivered", cls: "bg-low-bg text-low" };
+  if (st === "sureship") return { label: "With SureShip", cls: "bg-info-bg text-info" };
+  const tone = waitTone(waitingDays(p.steps));
+  const label = PO_STEPS.find((x) => x.key === st)?.label ?? st;
+  return { label: `${label}${tone ? ` · ${waitingDays(p.steps)} d` : ""}`, cls: tone === "red" ? "bg-high-bg text-high" : tone === "amber" ? "bg-medium-bg text-ink-2" : "bg-surface-2 text-ink-2" };
+}
+
+function PoRow({ po, on, onOpen }: { po: PoView; on: boolean; onOpen: () => void }) {
+  const pill = stagePill(po);
+  const total = po.lines.reduce((t, l) => t + (l.qty ?? 0) * (l.rate ?? l.unitRate ?? 0), 0);
+  return (
+    <li>
+      <button type="button" onClick={onOpen} aria-current={on ? "true" : undefined} className={`block w-full border-b border-line/50 px-4 py-2.5 text-left ${on ? "bg-brand-soft" : "hover:bg-surface-2/70"}`}>
+        <span className="flex items-baseline gap-2">
+          <span className={`num min-w-0 flex-1 truncate text-[13.5px] font-semibold ${on ? "text-brand" : "text-ink"}`}>{po.poNumber ? `PO ${po.poNumber}` : po.fileName}</span>
+          <span className="num shrink-0 text-[11.5px] text-muted">{day(po.poDate ?? po.createdAt.slice(0, 10))}</span>
+        </span>
+        <span className="mt-1 flex items-center gap-2">
+          <span className={`min-w-0 truncate rounded-full px-2 py-0.5 text-[11.5px] font-semibold ${pill.cls}`}>{pill.label}</span>
+          <span className="num shrink-0 text-[11.5px] text-muted">{po.lines.length} item{po.lines.length === 1 ? "" : "s"}{total > 0 ? ` · ${inr(total)}` : ""}</span>
+          {po.pi ? <span className="num shrink-0 text-[11.5px] font-medium text-low">PI</span> : po.quote ? <span className="num shrink-0 text-[11.5px] font-medium text-info">Quote</span> : null}
+        </span>
+      </button>
+    </li>
   );
 }
 
@@ -232,27 +310,6 @@ function ConnectMailbox({ onDone }: { onDone: () => void }) {
 
 type Shared = { canMake: boolean; needItems: () => Promise<Item[]>; items: Item[] | null; onChange: () => Promise<void> | void };
 
-function Group({ name, pos, open: openAtFirst, ...rest }: { name: string; pos: PoView[]; open: boolean } & Shared) {
-  const [open, setOpen] = useState(openAtFirst);
-  useEffect(() => { if (openAtFirst) setOpen(true); }, [openAtFirst]);
-  const waiting = pos.filter((p) => stageOf(p) !== "delivered").length;
-  return (
-    <section className="card overflow-hidden">
-      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full items-center gap-4 px-5 py-4 text-left hover:bg-surface-2/50 sm:px-6">
-        <span style={toneOf(name)} className="soft-tone hidden size-11 shrink-0 place-items-center rounded-[14px] text-[14px] font-semibold sm:grid" aria-hidden>{name.replace(/[^\p{L}\p{N} ]/gu, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?"}</span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-[16px] font-semibold leading-snug text-ink sm:truncate">{name}</span>
-          <span className="num block text-[13px] text-muted">{pos.length} PO{pos.length === 1 ? "" : "s"} · last {day(pos[0].createdAt)}</span>
-        </span>
-        {waiting > 0 ? <span className="num inline-flex shrink-0 items-center gap-2 rounded-full bg-medium-bg px-3 py-1.5 text-[12.5px] font-semibold text-ink-2"><span className="size-1.5 rounded-full bg-medium" aria-hidden />{waiting} open</span>
-          : <span className="inline-flex shrink-0 items-center gap-2 rounded-full bg-low-bg px-3 py-1.5 text-[12.5px] font-semibold text-low"><span className="size-1.5 rounded-full bg-low" aria-hidden />All delivered</span>}
-        <svg viewBox="0 0 16 16" width="16" height="16" className={`shrink-0 text-muted transition ${open ? "rotate-180" : ""}`} aria-hidden><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
-      </button>
-      {open && <div className="divide-y divide-line/70 border-t border-line">{pos.map((p) => <PoCard key={p._id} po={p} {...rest} />)}</div>}
-    </section>
-  );
-}
-
 /* ---------------- One PO ---------------- */
 
 function PoCard({ po, canMake, needItems, items, onChange }: { po: PoView } & Shared) {
@@ -271,6 +328,8 @@ function PoCard({ po, canMake, needItems, items, onChange }: { po: PoView } & Sh
   const src = po.source;
   return (
     <article className="space-y-4 px-5 py-5 sm:px-6">
+      <CustomerRow po={po} canMake={canMake} onPick={(customerId) => act("customer", { action: "customer", customerId })} />
+
       <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -302,9 +361,11 @@ function PoCard({ po, canMake, needItems, items, onChange }: { po: PoView } & Sh
 
       {po.ships.length > 0 && <Shipments ships={po.ships} />}
 
-      <CustomerRow po={po} canMake={canMake} onPick={(customerId) => act("customer", { action: "customer", customerId })} />
+      <div className="border-t border-line/70" aria-hidden />
 
       <Lines po={po} canMake={canMake} needItems={needItems} items={items} act={act} busy={busy} />
+
+      <div className="border-t border-line/70" aria-hidden />
 
       <QuoteAndPi po={po} canMake={canMake} act={act} busy={busy} />
 
@@ -326,7 +387,7 @@ function Story({ po, busy, onStep }: { po: PoView; busy: string; onStep: (s: PoS
   const notes = PO_STEPS.filter((s) => po.steps[s.key]?.note);
   return (
     <div className="space-y-2">
-      <ol className="no-scrollbar -mx-1 flex items-center gap-1 overflow-x-auto px-1 pb-1" aria-label="Where this PO is">
+      <ol className="flex flex-wrap items-center gap-y-1.5" aria-label="Where this PO is">
         {PO_STEPS.map((s, n) => {
           const mark = po.steps[s.key];
           const current = po.step === s.key;
@@ -418,9 +479,8 @@ function CustomerRow({ po, canMake, onPick }: { po: PoView; canMake: boolean; on
   const how = po.customerHow === "email" ? "from the sender's email" : po.customerHow === "domain" ? "from the sender's company email" : po.customerHow === "name" ? "from the name on the PO — check it" : po.customerHow === "picked" ? "picked" : "";
   return (
     <div className="flex flex-wrap items-center gap-2 text-[13.5px]">
-      <span className="w-[86px] shrink-0 text-[12.5px] font-medium text-muted">Customer</span>
       {!editing ? <>
-        {po.customerName ? <span className="font-semibold text-ink">{po.customerName}</span> : <span className="font-semibold text-high">Not known yet</span>}
+        {po.customerName ? <h2 className="text-[18px] font-semibold leading-snug text-ink">{po.customerName}</h2> : <h2 className="text-[18px] font-semibold text-high">Customer not known yet</h2>}
         {how && <span className="text-[12.5px] text-muted">({how})</span>}
         {canMake && !locked && <button type="button" onClick={() => setEditing(true)} className="press rounded-full px-2.5 py-1 text-[12.5px] font-semibold text-brand hover:bg-brand-soft">{po.customerName ? "Change" : "Pick the customer"}</button>}
       </> : (
@@ -493,8 +553,8 @@ function LineRow({ po, l, canMake, needItems, items, act, busy }: { po: PoView; 
   const save = (body: Record<string, unknown>) => act(`line:${l.id}`, { action: "line", lineId: l.id, ...body });
   return (
     <li className="space-y-2 px-3.5 py-3">
-      <div className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-[minmax(0,1fr)_84px_116px] lg:grid-cols-[minmax(0,1fr)_84px_116px_minmax(0,1.5fr)] sm:items-center">
-        <div className="col-span-2 min-w-0 sm:col-span-1">
+      <div className="grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-[96px_130px_minmax(0,1fr)] sm:items-center">
+        <div className="col-span-2 min-w-0 sm:col-span-3">
           <p className="text-[13.5px] leading-snug text-ink">{l.text}</p>
         </div>
         <label className="flex items-center gap-1.5 text-[12px] text-muted">Qty
@@ -503,7 +563,7 @@ function LineRow({ po, l, canMake, needItems, items, act, busy }: { po: PoView; 
         <label className="flex items-center gap-1.5 text-[12px] text-muted">₹
           <input disabled={!canMake || locked} inputMode="decimal" value={rate} placeholder={l.unitRate ? String(l.unitRate) : "rate"} onChange={(e) => setRate(e.target.value)} onBlur={() => { if (rate !== (l.rate == null ? "" : String(l.rate))) void save({ rate }); }} className={`${field} num h-8 w-full px-2`} title="The PO's rate (blank = our item's rate)" />
         </label>
-        <div className="col-span-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 sm:col-span-3 lg:col-span-1">
+        <div className="col-span-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 sm:col-span-1">
           {l.itemId ? (
             <span className="min-w-0 text-[13px] text-ink-2"><span className="font-semibold text-ink">{l.itemName ?? "Item"}</span>{!l.picked && l.score ? <span className="num text-[12px] text-muted"> · {Math.round(l.score * 100)}% alike</span> : null}</span>
           ) : null}
@@ -714,13 +774,13 @@ function SureshipBar({ s, onDone }: { s: Sure; onDone: () => void }) {
   if (s.connected && !open) {
     const mins = s.at ? Math.max(0, Math.round((Date.now() - Date.parse(s.at)) / 60_000)) : null;
     return (
-      <p className="flex flex-wrap items-center gap-x-2 text-[12.5px] text-muted">
-        <span>Shipments from <a href={s.url} target="_blank" rel="noreferrer" className="font-medium text-brand hover:underline">SureShip</a>{mins !== null ? ` · read ${mins < 1 ? "just now" : `${mins} min ago`}` : ""}</span>
-        <button type="button" disabled={busy} onClick={() => void save({ action: "refreshShips" })} className="press rounded-full px-2 py-0.5 font-semibold text-brand hover:bg-brand-soft">{busy ? <Busy text="Reading…" /> : "Refresh"}</button>
-        {s.error && <span className="text-high">SureShip: {s.error}</span>}
+      <span className="inline-flex items-center gap-1" title={s.error ? `SureShip: ${s.error}` : "Shipment status from SureShip"}>
+        <span className={`size-1.5 rounded-full ${s.error ? "bg-high" : "bg-low"}`} aria-hidden />
+        <a href={s.url} target="_blank" rel="noreferrer" className="hover:text-ink hover:underline">SureShip</a> · {mins === null ? "not yet" : mins < 1 ? "just now" : mins < 60 ? `${mins} min ago` : `${Math.round(mins / 60)} h ago`}
+        <button type="button" disabled={busy} onClick={() => void save({ action: "refreshShips" })} className="press rounded-full px-1.5 py-0.5 font-semibold text-brand hover:bg-brand-soft">{busy ? <Spinner size={11} /> : "Refresh"}</button>
+        {s.canConnect && <button type="button" onClick={() => setOpen(true)} className="press rounded-full px-1 py-0.5 hover:text-ink" title="Change SureShip's login">⋯</button>}
         {msg && <span className="text-high">{msg}</span>}
-        {s.canConnect && <button type="button" onClick={() => setOpen(true)} className="press rounded-full px-2 py-0.5 hover:text-ink">Change login</button>}
-      </p>
+      </span>
     );
   }
   return (
