@@ -1,6 +1,6 @@
 import { signedInMember, unauthorized } from "@/lib/auth";
 import { canConvertInvoices, canPairDscSigner, isAdmin } from "@/lib/roles";
-import { attachExtra, attachFoundPo, attachPdf, attachSigned, mergeAttachments, checkInvoiceSign, converterData, draftInvoiceSign, mergedInvoicePdf, setEway, setPoForPi, setSigner, signedInvoicePdf, signerOf, startInvoiceSign } from "@/lib/invoiceConverter";
+import { attachExtra, attachFoundPo, attachPdf, attachSigned, mergeAttachments, checkInvoiceSign, converterData, draftInvoiceSign, mergedInvoicePdf, removeExtra, setEway, setPoForPi, setSigner, signedInvoicePdf, signerOf, startInvoiceSign } from "@/lib/invoiceConverter";
 import { connectSign, signInfo } from "@/lib/zohoSign";
 import { checkAgain, isDue, poFileFor, poLog, poLogFile, savePageText, scanPoFolder } from "@/lib/poFolder";
 import { goodWdId, workdriveOpen } from "@/lib/workdrive";
@@ -192,6 +192,7 @@ export async function POST(request: Request) {
     }
     const b = (await request.json().catch(() => null)) as { action?: string; id?: unknown; value?: unknown; file?: unknown; files?: unknown; text?: unknown; email?: unknown; name?: unknown; code?: unknown; clientId?: unknown; clientSecret?: unknown; with?: unknown; parts?: unknown; so?: unknown } | null;
     const id = String(b?.id ?? "");
+    if (b?.action === "removeExtra") return ID.test(id) ? json(await removeExtra(id, b.name)) : json({ error: "Unknown invoice" }, 400);
     if (b?.action === "signer") return json(await setSigner(me.id, { email: b.email, name: b.name }));
     if (b?.action === "piPo") {
       const so = String(b.so ?? "");

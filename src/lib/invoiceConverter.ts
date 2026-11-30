@@ -290,8 +290,30 @@ export async function attachExtra(invoiceId: string, file: File): Promise<{ ok: 
   const row = await (await sales()).findOne({ _id: `invoices:${invoiceId}` });
   if (!row) throw new Error("That invoice isn't in our copy yet. Sync, then try again.");
   const name = (file.name || "attachment").replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 120) || "attachment";
+  // Never the same file twice (owner, 30 Nov: "the first attachment attaches twice"): one already there by this name is kept.
+  const d = await fetchDetail("invoices", invoiceId);
+  if (((d.documents as { file_name?: string }[] | undefined) ?? []).some((x) => String(x.file_name ?? "") === name)) return { ok: true, name };
   await attachOne(invoiceId, row.lmt, name, new Uint8Array(await file.arrayBuffer()), undefined, file.type || "application/octet-stream");
   return { ok: true, name };
+}
+
+/**
+ * Remove an attachment (owner, 30 Nov: "give me that option too"): every copy of that name on the invoice in Zoho
+ * (DELETE /invoices/{id}/documents/{document id}), and from our copy. The PO, e-way bill and signed PDF aren't touched here.
+ */
+export async function removeExtra(invoiceId: string, rawName: unknown): Promise<{ ok: true; removed: number }> {
+  const name = String(rawName ?? "");
+  if (!name || isEwayFile(name) || isSignedFile(name)) throw new Error("That file can't be removed here.");
+  const row = await (await sales()).findOne({ _id: `invoices:${invoiceId}` });
+  const col = await extrasCol();
+  const had = await col.findOne({ _id: invoiceId });
+  // Only what the "Other attachments" column shows (the PO is replaced from its own column).
+  if (!splitAttachments(had?.files ?? [], (n) => n, poFileTest(row?.row.cf_purchase_order_number, had?.poRead)).others.includes(name)) throw new Error("That file isn't one of the other attachments. Refresh the page.");
+  const d = await fetchDetail("invoices", invoiceId);
+  const docs = ((d.documents as { document_id?: string; file_name?: string }[] | undefined) ?? []).filter((x) => x.document_id && String(x.file_name ?? "") === name);
+  for (const x of docs) await booksApi("DELETE", `/invoices/${invoiceId}/documents/${x.document_id}`);
+  if (had) await col.updateOne({ _id: invoiceId }, { $set: { files: (had.files ?? []).filter((n) => n !== name) } });
+  return { ok: true, removed: docs.length };
 }
 
 /** The PDF picked after "PO found" (owner, 24 Nov): from WorkDrive onto the invoice, only if it carries its PO number. */

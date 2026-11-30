@@ -924,9 +924,13 @@ function Others({ i, onPatch, label }: { i: ConvInvoice; onPatch: (p: Partial<Co
   const pick = useRef<HTMLInputElement>(null);
   const [left, setLeft] = useState(0);
   const [error, setError] = useState("");
-  const names = i.others ?? [];
+  // Each name once (owner, 30 Nov: the first attachment showed twice), even if Zoho has two copies.
+  const names = [...new Set(i.others ?? [])];
+  const running = useRef(false);
+  const [removing, setRemoving] = useState("");
   const add = async (files: File[]) => {
-    if (!files.length) return;
+    if (!files.length || running.current) return; // one upload at a time: a second pick can't send the same file again
+    running.current = true;
     setError("");
     let have = names;
     for (let k = 0; k < files.length; k++) {
@@ -935,10 +939,22 @@ function Others({ i, onPatch, label }: { i: ConvInvoice; onPatch: (p: Partial<Co
       f.append("id", i.id); f.append("which", "extra"); f.append("file", files[k]);
       const r = await fetch("/api/invoice-converter", { method: "POST", body: f }).then((x) => x.json()).catch(() => ({ error: "Couldn't reach the server" }));
       if (r.error) { setError(`${files[k].name}: ${r.error}`); break; }
-      have = [...have, r.name ?? files[k].name];
+      const n = r.name ?? files[k].name;
+      if (!have.includes(n)) have = [...have, n];
       onPatch({ others: have });
     }
     setLeft(0);
+    running.current = false;
+  };
+  // Remove one (owner, 30 Nov): taken off the invoice in Zoho, every copy of that name.
+  const remove = async (n: string) => {
+    if (!confirm(`Remove "${n}" from invoice ${i.number} in Zoho?`)) return;
+    setError(""); setRemoving(n);
+    const r = await fetch("/api/invoice-converter", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "removeExtra", id: i.id, name: n }) })
+      .then((x) => x.json()).catch(() => ({ error: "Couldn't reach the server" }));
+    setRemoving("");
+    if (r.error) return setError(`${n}: ${r.error}`);
+    onPatch({ others: (i.others ?? []).filter((x) => x !== n) });
   };
   return (
     <div className="min-w-0">
@@ -947,7 +963,15 @@ function Others({ i, onPatch, label }: { i: ConvInvoice; onPatch: (p: Partial<Co
         <>
           {names.length > 0 && (
             <ul className="mb-1 space-y-0.5">
-              {names.map((n, k) => <li key={`${n}-${k}`} className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-ink-2" title={n}><Mark ok small /><span className="truncate">{n}</span></li>)}
+              {names.map((n) => (
+                <li key={n} className="group flex min-w-0 items-center gap-1.5 text-[12.5px] text-ink-2" title={n}>
+                  <Mark ok small /><span className="truncate">{n}</span>
+                  {removing === n ? <Busy text="" /> : (
+                    <button type="button" onClick={() => remove(n)} disabled={Boolean(removing) || left > 0} aria-label={`Remove ${n}`} title="Remove from the invoice in Zoho"
+                      className="ml-auto shrink-0 rounded px-1 text-[14px] leading-none text-muted hover:bg-high-bg hover:text-high disabled:opacity-40">×</button>
+                  )}
+                </li>
+              ))}
             </ul>
           )}
           <button type="button" className="rounded px-1 text-[12.5px] font-semibold text-brand hover:bg-brand-soft disabled:opacity-50" disabled={left > 0} onClick={() => pick.current?.click()}>

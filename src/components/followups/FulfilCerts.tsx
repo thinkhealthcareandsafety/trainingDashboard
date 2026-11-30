@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { CardEvent, CertRow, Member } from "@/lib/types";
 import { type CardView, certDays, fmtDays, fmtStamp, normEmail } from "@/lib/pipeline";
 import { useStore } from "@/lib/store";
@@ -116,16 +116,19 @@ function saveFile(blob: Blob, name: string) {
 }
 
 /**
- * Download: the card moves to Certificates Generated (In process) right away, with fireworks — from Gratitude Email Sent,
+ * Generate (owner, 30 Nov: "skip the gratitude email sent phase") or Download: the card moves to Certificates Generated
+ * (In process) right away, with fireworks, once — from Gratitude Email Sent,
  * or from Training Completed when the list was already at hand (no gratitude email; logged as such).
  */
 function useDownload(card: CardView, member: Member) {
   const { addCardEvents, revertCardEvent, toast } = useStore();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const moved = useRef(false);
   const moveOn = () => {
     const stage = card.fulfillment?.stage;
-    if (stage !== "gratitude" && stage !== "completed") return;
+    if (moved.current || (stage !== "gratitude" && stage !== "completed")) return;
+    moved.current = true;
     const [ev] = addCardEvents([{ cardIds: [card.id], kind: "set_fulfillment", value: "generated", before: stage, ...(stage === "completed" ? { mode: "list" as const } : {}), by: member.name }]);
     fireworks();
     toast({ text: `${card.name} moved to Certificates Generated`, actionLabel: "Undo", onAction: () => revertCardEvent(ev.id, member.name) });
@@ -145,7 +148,7 @@ function useDownload(card: CardView, member: Member) {
     }
     setBusy(false);
   };
-  return { download, busy, error };
+  return { download, moveOn, busy, error };
 }
 
 /* ---------------- Gratitude email ---------------- */
@@ -465,7 +468,7 @@ function GeneratePopup({ card, member, onClose }: { card: CardView; member: Memb
   const [phase, setPhase] = useState<"names" | "preview" | "working" | "ready">("names");
   const [ready, setReady] = useState<{ blob: Blob; rows: CertRow[] } | null>(null);
   const [error, setError] = useState("");
-  const { download } = useDownload(card, member);
+  const { download, moveOn } = useDownload(card, member);
   const location = card.certLocation || card.name;
   const chosen = designs?.find((d) => d.id === design);
 
@@ -500,6 +503,7 @@ function GeneratePopup({ card, member, onClose }: { card: CardView; member: Memb
       const j = (await r.json()) as { ok?: boolean; event?: CardEvent; rows?: CertRow[]; error?: string };
       if (!r.ok || !j.event || !j.rows) throw new Error(j.error ?? "Couldn't add them to the sheet");
       recordCardEvents([j.event]);
+      moveOn(); // made from here: straight to Certificates Generated, no gratitude step
       added = j.rows;
       const blob = await makePdf(design, j.rows);
       await new Promise((res) => setTimeout(res, Math.max(0, 1600 - (Date.now() - started)))); // let the flower turn a little
@@ -606,7 +610,7 @@ function GeneratePopup({ card, member, onClose }: { card: CardView; member: Memb
               <>
                 <Flower className="mb-1 size-16" />
                 <p className="text-[16px] font-semibold text-ink">{ready.rows.length} {ready.rows.length === 1 ? "certificate is" : "certificates are"} ready</p>
-                <p className="text-[13px] text-muted">Added to the master sheet. Downloading moves the card to Certificates Generated.</p>
+                <p className="text-[13px] text-muted">Added to the master sheet. The card is now in Certificates Generated.</p>
               </>
             ) : <p className="text-[13px] text-muted">The PDF couldn&apos;t be made here.</p>}
           </div>
