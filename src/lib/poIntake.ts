@@ -146,6 +146,15 @@ function smallQty(s: string): number | null {
 }
 
 /** The PO's date: the date after "PO Date" / "Date", else the first date on it (YYYY-MM-DD). */
+/** No PO number read from the words: the file's own number ("ThinkhHealth-26273445.pdf") when the PO carries it too. */
+export function poFromFileName(fileName: string, text: string): string {
+  const flat = text.replace(/\s+/g, "");
+  const base = fileName.replace(/\.[a-z]+$/i, "").replace(/\s*\(\d+\)$/, "");
+  // The whole name's numbered parts ("PO-00542", "4500349392") and, on their own, its digit runs ("ThinkhHealth-26273445" → 26273445).
+  const nums = [...(base.match(/[A-Z0-9][A-Z0-9\-\/]{4,}/gi) ?? []), ...(base.match(/\d{5,}/g) ?? [])].filter((n) => /\d{4,}/.test(n) && !/^20\d{2}$/.test(n));
+  return nums.sort((a, b) => b.length - a.length).find((n) => flat.includes(n.replace(/\s+/g, ""))) ?? "";
+}
+
 export function poDateOf(text: string): string | undefined {
   const t = text.replace(/\s+/g, " ");
   const MON = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -169,34 +178,59 @@ const CO_WORDS = new Set(["private", "pvt", "limited", "ltd", "llp", "india", "t
 const nameWords = (s: string) => words(s).filter((w) => !CO_WORDS.has(w) && w.length > 1);
 
 /** Who sent the PO: the customer with the sender's email, else the same company domain, else the name on the PO. */
+/** Our own lines on a PO (we're its supplier): our name, address, GSTIN, people — never the customer. */
+const OUR_WORDS = /think\s*h(?:ealth|ealh)\s*(?:care\s*(?:&|and)\s*safety|india)?|rainbow\s*plaza|rahatani|pimpri\s*chinchwad|27BAVPS9321N1Z\w?|[\w.]*@thinkhealth\.in|sumit\s*(?:a\.?\s*)?shah|9356080806|9823101908/gi;
+/** The PO without our own words (we're its supplier): our name, address, GSTIN, emails, people — never the customer's. */
+export const withoutUs = (text: string) => text.replace(OUR_WORDS, " ");
+
+/**
+ * Who sent the PO: the customer with the sender's email, else the same company domain, else the name on the PO. A PO
+ * forwarded by one of us (from our own address) goes by the emails written on the PO instead.
+ */
 export function guessCustomer(from: string, text: string, customers: CustomerLite[]): { id: string; name: string; how: "email" | "domain" | "name" } | null {
-  const email = (from.match(/[\w.+-]+@[\w.-]+\.\w+/)?.[0] ?? "").toLowerCase();
-  if (email && !OUR.test(email)) {
+  const theirs = withoutUs(text);
+  const sender = (from.match(/[\w.+-]+@[\w.-]+\.\w+/)?.[0] ?? "").toLowerCase();
+  const onPo = [...theirs.matchAll(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g)].map((m) => m[0].toLowerCase().replace(/\.$/, ""));
+  const emails = [...new Set([...(sender && !OUR.test(sender) ? [sender] : []), ...(!sender || OUR.test(sender) ? onPo : [])])].filter((e) => !OUR.test(e));
+  for (const email of emails) {
     const exact = customers.find((c) => c.email?.toLowerCase() === email);
     if (exact) return { id: exact.id, name: exact.name, how: "email" };
-    if (!FREE_MAIL.test(email)) {
-      const domain = email.split("@")[1];
-      const same = customers.filter((c) => c.email?.toLowerCase().endsWith(`@${domain}`));
-      if (same.length === 1) return { id: same[0].id, name: same[0].name, how: "domain" };
-      if (same.length > 1) {
-        const best = bestByName(text, same);
-        return best ? { ...best, how: "domain" } : { id: same[0].id, name: same[0].name, how: "domain" };
-      }
+  }
+  // Forwarded by one of us: the company named on the PO is surer than a person who once wrote from that domain.
+  const forwarded = !sender || OUR.test(sender);
+  const named = forwarded ? bestByName(theirs, customers) : null;
+  if (named) return { ...named, how: "name" };
+  for (const email of emails) {
+    if (FREE_MAIL.test(email)) continue;
+    const domain = email.split("@")[1];
+    const same = customers.filter((c) => c.email?.toLowerCase().endsWith(`@${domain}`));
+    if (same.length === 1) return { id: same[0].id, name: same[0].name, how: "domain" };
+    if (same.length > 1) {
+      const best = bestByName(theirs, same);
+      return best ? { ...best, how: "domain" } : { id: same[0].id, name: same[0].name, how: "domain" };
     }
   }
-  const byName = bestByName(text, customers);
+  const byName = bestByName(theirs, customers);
   return byName ? { ...byName, how: "name" } : null;
 }
 
 /** The customer whose distinctive name words are all on the PO (the longest name wins). */
 function bestByName(text: string, customers: CustomerLite[]): { id: string; name: string } | null {
-  const have = new Set(words(text.replace(/think\s*health[^\n]*/gi, " ")));
+  const seq = words(withoutUs(text));
+  const have = new Set(seq);
+  const flat = ` ${seq.join(" ")} `;
+  // Its words side by side, in order ("USHA ARMOUR PVT LTD"), beat words scattered over the page ("Total" … "Place of supply").
   let best: { id: string; name: string; n: number } | null = null;
   for (const c of customers) {
     const w = [...new Set(nameWords(c.name))];
     if (!w.length || (w.length === 1 && w[0].length < 5)) continue;
+    if (c.name === c.name.toLowerCase()) continue; // "good quality", "business": not company names
     if (!w.every((x) => have.has(x))) continue;
-    const n = w.join("").length;
+    // How many of its words, from the first, stand side by side on the PO ("Lalit Grand Palace" = 3).
+    const all = nameWords(c.name);
+    let run = 0;
+    while (run < all.length && flat.includes(` ${all.slice(0, run + 1).join(" ")} `)) run++;
+    const n = (run >= 2 || run === all.length ? run : 0) * 1000 + w.join("").length;
     if (!best || n > best.n) best = { id: c.id, name: c.name, n };
   }
   return best ? { id: best.id, name: best.name } : null;

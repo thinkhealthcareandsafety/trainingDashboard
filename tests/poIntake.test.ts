@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { guessCustomer, poDateOf, poLines, qtyRate, rankQuotes, stepOf, stockNote, stockState, tidyName, waitTone, waitingDays } from "../src/lib/poIntake";
+import { guessCustomer, poDateOf, poFromFileName, poLines, qtyRate, rankQuotes, stepOf, stockNote, stockState, tidyName, waitTone, waitingDays } from "../src/lib/poIntake";
 
 // Made-up POs in the layouts seen in the PO folder (no real customer's PO goes in this public repo).
 
@@ -83,4 +83,19 @@ test("the Check stock note: what's in stock and what to order", () => {
     { text: "Cone", itemName: "Traffic Cone", itemId: "3", qty: 4, onHand: 0 },
   ]);
   assert.equal(note, "1 of 3 in stock; to order: Rechargeable Torch ×2, Traffic Cone ×4");
+});
+
+test("a PO forwarded by us: never our own address; the company named on the PO, words side by side", () => {
+  const customers = [
+    { id: "1", name: "Rainbow plaza" }, { id: "2", name: "Total Supply" }, { id: "3", name: "Acme Armour Private Limited", email: "x@acmearmour.com" },
+    { id: "4", name: "Ravi Kumar", email: "ravi@acmearmour.com" }, { id: "5", name: "good quality" },
+  ];
+  const text = "PURCHASE ORDER\nACME ARMOUR PVT LTD\nThink Health Care & Safety\nOffice 302, Rainbow Plaza Rahatani\nPlace of supply Karnataka\nTotal 5250\ngood quality goods\nE-Mail : ohs@acmearmour.com";
+  assert.deepEqual(guessCustomer("sshah@thinkhealth.in", text, customers), { id: "3", name: "Acme Armour Private Limited", how: "name" });
+});
+
+test("no PO number in the words: the file's number when the PO carries it", () => {
+  assert.equal(poFromFileName("ThinkhHealth-26273445.pdf", "Delivery Date 24/11/202626273445 Purchase Order No"), "26273445");
+  assert.equal(poFromFileName("PO-00542 (2).pdf", "Order PO-00542 dated"), "PO-00542");
+  assert.equal(poFromFileName("scan.pdf", "anything"), "");
 });

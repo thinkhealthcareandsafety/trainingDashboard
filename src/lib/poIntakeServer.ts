@@ -3,7 +3,7 @@ import { createHash } from "crypto";
 import { Binary } from "mongodb";
 import { db } from "./db";
 import { candidates, memoryKey, type CatalogItem, type Memory } from "./boq";
-import { type PoLine, type PoStep, type QuoteForMatch, type QuoteHit, type ShipLite, type StepMark, PO_STEPS, guessCustomer, poDateOf, poLines, rankQuotes, shipmentsOf, stepOf } from "./poIntake";
+import { type PoLine, type PoStep, type QuoteForMatch, type QuoteHit, type ShipLite, type StepMark, PO_STEPS, guessCustomer, poDateOf, poFromFileName, poLines, rankQuotes, shipmentsOf, stepOf } from "./poIntake";
 import type { ZItem } from "./zoho";
 
 /*
@@ -86,7 +86,7 @@ async function customersLite() {
 /** Fills what the text tells: PO number and date, the customer (unless picked), the items (picks kept). */
 async function understand(doc: Omit<PoDoc, "_id"> & { _id?: string }, from = ""): Promise<void> {
   const { poFromText } = await import("./invoiceConverterRules");
-  if (!doc.poNumber) doc.poNumber = (poFromText(doc.text) ?? "").slice(0, 60);
+  if (!doc.poNumber) doc.poNumber = (poFromText(doc.text) || poFromFileName(doc.fileName, doc.text)).slice(0, 60);
   doc.poDate = doc.poDate ?? poDateOf(doc.text);
   if (doc.customerHow !== "picked") {
     const c = guessCustomer(from, doc.text, await customersLite());
