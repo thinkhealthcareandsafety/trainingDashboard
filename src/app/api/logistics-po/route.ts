@@ -1,0 +1,147 @@
+import { signedInMember, unauthorized } from "@/lib/auth";
+import { canConvertInvoices, isAdmin } from "@/lib/roles";
+import { SURESHIP_URL, refreshShipments, saveSureship, sureshipInfo } from "@/lib/sureship";
+import { isLogisticsUser } from "@/lib/logistics";
+import { isPoStep } from "@/lib/poIntake";
+import {
+  addPoUpload, checkPoMail, createItemForLine, customerSearch, dropQuote, hidePo, isDuePo, itemChoices, mailState, makePi, makeQuote, markStep,
+  pickQuote, poList, poPdf, poText, quotesFor, shipTo, rereadPo, saveLine, savePoPicture, setCustomer, setPoNumber, suggestions,
+} from "@/lib/poIntakeServer";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+/*
+ * Logistics Follow-ups (owner, 30 Nov): purchase orders from po@thinkhealth.in → items → quotation / PI → shipped.
+ * Converter users do everything; Arti (logistics) sees the POs and moves their steps.
+ *  GET                    — the POs (newest first; ?hidden=1 with removed ones), po@'s connection; looks at po@ (≤ every 3 min)
+ *  GET ?pdf=<id>          — the PO's file (PDF or photo); ?text=<id> — the words it was read from (an email PO)
+ *  GET ?ship=<id>         — where it ships (PI's ship-to, else the customer's) and who to call
+ *  GET ?items=1           — items to pick (name, rate, stock)
+ *  GET ?suggest=<words>   — closest items for a line
+ *  GET ?customers=<q>     — customers by name
+ *  GET ?quotes=<id>       — the customer's quotations, best match for this PO first
+ *  POST multipart file    — a PO added by hand
+ *  POST { action: "sureship", email, password } — Admin saves SureShip's login; { action: "refreshShips" } — read SureShip now
+ *  POST { action, id, … } — checkMail | customer | poNumber | line | createItem | pickQuote | dropQuote | makeQuote | makePi | step | hide | reread | picture
+ */
+
+const ID = /^po_[a-z0-9]{6,20}$/;
+const ZID = /^\d{6,25}$/;
+const json = (b: unknown, status = 200) => Response.json(b, { status });
+const may = (m: { id: string; name: string }) => canConvertInvoices(m) || isLogisticsUser(m.name);
+
+export async function GET(request: Request) {
+  const me = await signedInMember(request);
+  if (!me) return unauthorized();
+  if (!may(me)) return json({ error: "Not for your account" }, 403);
+  const q = new URL(request.url).searchParams;
+  try {
+    const pdf = q.get("pdf");
+    if (pdf) {
+      if (!ID.test(pdf)) return json({ error: "Unknown PO" }, 400);
+      const f = await poPdf(pdf);
+      return new Response(new Blob([f.bytes as BlobPart], { type: f.mime }), { headers: { "Content-Type": f.mime, "Content-Disposition": `inline; filename="${f.name.replace(/[^\w.\- ]+/g, "_")}"`, "Cache-Control": "private, max-age=3600" } });
+    }
+    const txt = q.get("text");
+    if (txt) {
+      if (!ID.test(txt)) return json({ error: "Unknown PO" }, 400);
+      return new Response(await poText(txt), { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+    }
+    const ship = q.get("ship");
+    if (ship) {
+      if (!ID.test(ship)) return json({ error: "Unknown PO" }, 400);
+      return json(await shipTo(ship));
+    }
+    if (q.get("items")) return json({ items: await itemChoices() });
+    const s = q.get("suggest");
+    if (s !== null) return json({ suggest: await suggestions(s.slice(0, 300)) });
+    const c = q.get("customers");
+    if (c !== null) return json({ customers: await customerSearch(c.slice(0, 80)) });
+    const qid = q.get("quotes");
+    if (qid) {
+      if (!ID.test(qid)) return json({ error: "Unknown PO" }, 400);
+      return json({ quotes: await quotesFor(qid) });
+    }
+    let mailError: string | undefined;
+    if (q.get("look") !== "0") await checkPoMail(false).catch((e) => { mailError = e instanceof Error ? e.message : String(e); });
+    const [pos, mail] = await Promise.all([poList(q.get("hidden") === "1"), mailState()]);
+    const sureship = { ...(await sureshipInfo()), url: SURESHIP_URL, canConnect: isAdmin(me) };
+    return json({ pos, mail: { ...mail, ...(mailError ? { error: mailError } : {}) }, sureship, canMake: canConvertInvoices(me) });
+  } catch (e) {
+    return json({ error: e instanceof Error ? e.message : "Couldn't load" }, 502);
+  }
+}
+
+export async function POST(request: Request) {
+  const me = await signedInMember(request);
+  if (!me) return unauthorized();
+  if (!may(me)) return json({ error: "Not for your account" }, 403);
+  const maker = canConvertInvoices(me);
+  try {
+    if ((request.headers.get("content-type") ?? "").includes("multipart/form-data")) {
+      if (!maker) return json({ error: "Only converter users add POs" }, 403);
+      const file = (await request.formData()).get("file");
+      if (!(file instanceof File)) return json({ error: "Pick a PDF" }, 400);
+      return json({ ok: true, id: await addPoUpload(file, me.name) });
+    }
+    const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    const action = String(b.action ?? "");
+    if (action === "checkMail") return json({ ok: true, ...(await checkPoMail(true)) });
+    if (action === "refreshShips") return json({ ok: true, shipments: (await refreshShipments(true)).length });
+    if (action === "sureship") {
+      if (!isAdmin(me)) return json({ error: "Admin connects SureShip" }, 403);
+      await saveSureship(String(b.email ?? ""), String(b.password ?? ""), me.name);
+      return json({ ok: true });
+    }
+    const id = String(b.id ?? "");
+    if (!ID.test(id)) return json({ error: "Unknown PO" }, 400);
+    if (action === "step") {
+      if (!isPoStep(b.step)) return json({ error: "Unknown step" }, 400);
+      await markStep(id, b.step, b.undo === true, me.name, b.note);
+      return json({ ok: true });
+    }
+    if (action === "picture") {
+      if (!(await isDuePo(id))) return json({ ok: true });
+      await savePoPicture(id, typeof b.text === "string" ? b.text.slice(0, 60_000) : null);
+      return json({ ok: true });
+    }
+    if (!maker) return json({ error: "Only converter users change POs" }, 403);
+    switch (action) {
+      case "customer":
+        if (!ZID.test(String(b.customerId ?? ""))) return json({ error: "Pick a customer" }, 400);
+        await setCustomer(id, String(b.customerId));
+        return json({ ok: true });
+      case "poNumber":
+        await setPoNumber(id, b.value);
+        return json({ ok: true });
+      case "line":
+        if (b.itemId !== undefined && b.itemId !== "" && !ZID.test(String(b.itemId))) return json({ error: "Unknown item" }, 400);
+        await saveLine(id, { lineId: typeof b.lineId === "string" ? b.lineId : undefined, text: b.text, qty: b.qty, rate: b.rate, itemId: b.itemId, remove: b.remove === true }, me.name);
+        return json({ ok: true });
+      case "createItem":
+        if (typeof b.lineId !== "string") return json({ error: "Unknown line" }, 400);
+        return json({ ok: true, ...(await createItemForLine(id, b.lineId, { name: b.name, rate: b.rate, gst: b.gst, service: b.service, hsn: b.hsn }, me.name)) });
+      case "pickQuote":
+        if (!ZID.test(String(b.estimateId ?? ""))) return json({ error: "Pick a quotation" }, 400);
+        await pickQuote(id, String(b.estimateId), me.name);
+        return json({ ok: true });
+      case "dropQuote":
+        await dropQuote(id);
+        return json({ ok: true });
+      case "makeQuote":
+        return json({ ok: true, ...(await makeQuote(id, b.send === true, me)) });
+      case "makePi":
+        return json({ ok: true, ...(await makePi(id, me)) });
+      case "hide":
+        await hidePo(id, b.hide !== false, me.name);
+        return json({ ok: true });
+      case "reread":
+        await rereadPo(id);
+        return json({ ok: true });
+    }
+    return json({ error: "Unknown action" }, 400);
+  } catch (e) {
+    return json({ error: e instanceof Error ? e.message : "Something went wrong" }, 400);
+  }
+}

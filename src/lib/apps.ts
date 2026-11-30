@@ -1,4 +1,4 @@
-import { canConvertInvoices, canSee, hasFollowUps } from "./roles";
+import { boardsFor, canConvertInvoices, canSee, hasFollowUps } from "./roles";
 
 /*
  * The apps home page (owner, 23 Nov). Where it ended up after a few rounds the same day:
@@ -14,7 +14,7 @@ import { canConvertInvoices, canSee, hasFollowUps } from "./roles";
 
 type Who = { id: string; name: string };
 /** One icon per page (appIcons.tsx draws them, for the sidebar and the apps page alike). */
-export type AppIcon = "overview" | "quotations" | "trainings" | "items" | "templates" | "followups" | "calendar" | "sprints" | "reports" | "converter" | "sheet" | "leads";
+export type AppIcon = "overview" | "quotations" | "trainings" | "items" | "templates" | "followups" | "calendar" | "sprints" | "reports" | "converter" | "sheet" | "leads" | "logistics";
 /** The sidebar's sections (owner, 23 Nov), in order; Trainings went to Sales and Reports to Overview (owner's picks). */
 export const SECTIONS = ["Overview", "Sales", "Inventory", "Utilities"] as const;
 export type Section = (typeof SECTIONS)[number];
@@ -32,6 +32,7 @@ const PAGES: (DashboardPage & { show: (m: Who) => boolean })[] = [
   { id: "trainings", name: "Trainings", href: "/training-management", icon: "trainings", color: "#00843d", section: "Sales", show: (m) => canSee(m, "trainings") },
   { id: "items", name: "Items", href: "/items", icon: "items", color: "#5a6b2f", section: "Inventory", show: (m) => canSee(m, "items") },
   { id: "converter", name: "Invoice Converter", href: "/reports/invoice-converter", icon: "converter", color: "#005387", section: "Inventory", show: (m) => canConvertInvoices(m) },
+  { id: "logistics", name: "Logistics Follow-ups", href: "/logistics-follow-ups", icon: "logistics", color: "#8a4b14", section: "Inventory", show: (m) => canConvertInvoices(m) || /^arti\b/i.test(m.name.trim()) || boardsFor(m).includes("logistics") },
   { id: "sprints", name: "Sprints", href: "/sprints", icon: "sprints", color: "#1f6f8b", section: "Utilities", show: (m) => canSee(m, "sprints") },
   { id: "templates", name: "Templates", href: "/templates", icon: "templates", color: "#7a4fc0", section: "Utilities", show: (m) => canSee(m, "templates") },
 ];

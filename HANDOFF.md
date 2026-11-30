@@ -36,6 +36,22 @@ PO save on a PI checked: `PUT /salesorder/{id}/customfields` answered "Custom Fi
 written back on 1267). Card scanner: 2nd card (FSAI, `1000145378.jpg`) fixed in `cardScan.ts` — "www. x" with a space,
 Association/Federation/Council as company words, company line with a website on it, PIN not taken from phone digits,
 branch-city lists ignored for city/state; test added.
+**Logistics Follow-ups (new page, Inventory, 30 Nov):** POs from po@thinkhealth.in (Admin must connect it on the page —
+not connected yet) or "Add a PO PDF" → `logiPos`. Items read off the PDF (`poIntake.ts`, best-effort; scans OCR'd in the
+browser), matched like Sheet → Quotation (shares `boqMemory`), stock from Analytics. Case 1: customer's quotes ranked vs
+the PO → pick → Make PI (PO number + PDF attached via `attachPiPo`). Case 2: Make quotation from PO (draft or emailed) →
+"Customer accepted · make the PI". Then story steps ticked by hand (WhatsApp steps are just ticks for now).
+Server: `poIntakeServer.ts`, route `/api/logistics-po`. Tested live read-only with 1046.pdf (26 lines, quote 98% match), test PO deleted.
+Plan approved (`~/.claude/plans/fizzy-scribbling-feigenbaum-*.md`). Done since, NOT pushed: our steps stop at "Call
+shipment company" (notes per step, amber 2 d / red 5 d waiting), then one "in Sureship" chip — **from Shipment sent on,
+Sureship does everything; we only copy its status** (phase 5, waiting on Sureship access from owner). Ship-to address +
+who to call shown at Confirm address. Same file twice refused (sha256), photo POs (OCR in browser), email-body POs.
+Tabs: "PO orders" | "Training logistics" (Arti's board via `FollowUpBoard only="logistics"`; still on Follow-ups too).
+**SureShip connected (30 Nov):** `src/lib/sureship.ts` signs in (POST /api/auth/login → JWT) and reads GET /api/shipments
+(all, ~1.8 MB) at most every 30 min when the page opens; slim copy in kv `sureship_ships`, login in kv `sureship`
+(saved via the page, never in code). Shipment ↔ order by `zohoShipment.salesorderNumber` (PI) or invoice number of that
+PI. States: delivered = done; exception/followed up/unknown tracking/no update 5 days = needs attention; else on its way.
+Filters "Needs attention" / "Delivered". Rules + tests in `poIntake.ts` / `tests/sureship.test.ts`.
 
 **Next:**
 1. Owner checks the PI rows after Ctrl+Shift+R (on 28 Nov a search for "1267" showed nothing — that page was older than

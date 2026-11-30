@@ -14,7 +14,7 @@ const CUSTOM: Partial<Record<keyof ItemFields, { id: string; api: string }>> = {
 const TOP: Partial<Record<keyof ItemFields, string>> = { name: "name", rate: "rate", description: "description", hsn: "hsn_or_sac" };
 export const STOCK_OPTIONS = ["In Stock", "Back order", "No Stock"];
 /** The GST rates in Zoho Books (4 Nov): in Maharashtra the GST group, elsewhere IGST. */
-const GST_TAXES: Record<string, { intra: string; inter: string }> = {
+export const GST_TAXES: Record<string, { intra: string; inter: string }> = {
   "0": { intra: "982417000000014429", inter: "982417000000014357" },
   "5": { intra: "982417000000014433", inter: "982417000000014359" },
   "18": { intra: "982417000000014417", inter: "982417000000014363" },

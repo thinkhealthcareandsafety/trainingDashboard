@@ -180,6 +180,7 @@ function useBoardChoice(allowed: BoardKind[]): [BoardKind, (b: BoardKind) => voi
   }, []);
   const set = (b: BoardKind) => {
     setPicked(b);
+    if (allowed.length < 2) return; // one board by itself: the Follow-ups page's choice stays
     try {
       localStorage.setItem("th.board", b);
     } catch {}
@@ -741,11 +742,12 @@ function ClearLogs({ member, cards, boardName }: { member: Member; cards: Map<st
 
 /* ---------------- Board ---------------- */
 
-function Board({ member, onSignOut, initialQuery, initialOpen }: { member: Member; onSignOut: () => void; initialQuery: string; initialOpen?: string | null }) {
+function Board({ member, onSignOut, initialQuery, initialOpen, only }: { member: Member; onSignOut: () => void; initialQuery: string; initialOpen?: string | null; only?: BoardKind }) {
   const { cardEvents, recordCardEvents } = useStore();
   const pipeline = usePipeline();
   const { data } = pipeline;
-  const allowed = boardsFor(member);
+  // `only`: one board shown by itself (Logistics Follow-ups' second tab, owner 30 Nov).
+  const allowed = only ? boardsFor(member).filter((b) => b === only) : boardsFor(member);
   const [boardKind, setBoardKind] = useBoardChoice(allowed);
   const aedMode = boardKind === "aed";
   const fulfilMode = boardKind === "fulfil";
@@ -896,7 +898,7 @@ function Board({ member, onSignOut, initialQuery, initialOpen }: { member: Membe
     <div ref={pageRef} className="fu-page" style={colH ? ({ "--fu-col-h": `${colH}px` } as React.CSSProperties) : undefined}>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-[20px] font-semibold leading-tight tracking-tight">{aedMode ? "AedSmartx Training" : fulfilMode ? "Fulfillment" : logiMode ? "Logistics" : fireMode ? "Fire Safety" : salesMode ? "Sales" : "Follow-ups"}</h1>
+          {!only && <h1 className="text-[20px] font-semibold leading-tight tracking-tight">{aedMode ? "AedSmartx Training" : fulfilMode ? "Fulfillment" : logiMode ? "Logistics" : fireMode ? "Fire Safety" : salesMode ? "Sales" : "Follow-ups"}</h1>}
           <p className="text-[12.5px] text-muted">
             {salesMode ? (
               <>
@@ -928,7 +930,7 @@ function Board({ member, onSignOut, initialQuery, initialOpen }: { member: Membe
         <div className="flex flex-wrap items-center justify-end gap-2">
           {isAdmin(member) && <ClearLogs member={member} boardName={BOARD_LABEL[boardKind]} cards={(aedMode ? aedBoard?.cards : fulfilMode ? fulBoard?.cards : logiMode ? logiBoard?.cards : salesMode ? salesBoard?.cards : undefined) ?? board.cards} />}
           {/* The same top-right tools as every page (owner, 23 Nov: Sync now, the palette, Sign out). */}
-          <span className="hidden items-center gap-2 lg:inline-flex">
+          <span className={only ? "hidden" : "hidden items-center gap-2 lg:inline-flex"}>
           <HeaderTools />
           <span className="inline-flex items-center gap-2 rounded-full bg-surface py-1 pl-1 pr-1.5 text-[13px] shadow-card">
             <Avatar name={member.name} />
@@ -1044,9 +1046,10 @@ function Board({ member, onSignOut, initialQuery, initialOpen }: { member: Membe
 
 /* ---------------- Page: pick a member first, every time Follow-ups opens ---------------- */
 
-export function FollowUpBoard({ initialQuery = "", initialOpen }: { initialQuery?: string; initialOpen?: string | null }) {
+export function FollowUpBoard({ initialQuery = "", initialOpen, only }: { initialQuery?: string; initialOpen?: string | null; only?: BoardKind }) {
   // The app shell shows the sign-in screen until someone is signed in.
   const { member, signOut } = useSession();
   if (!member) return null;
-  return <Board member={member} onSignOut={signOut} initialQuery={initialQuery} initialOpen={initialOpen} />;
+  if (only && !boardsFor(member).includes(only)) return null;
+  return <Board member={member} onSignOut={signOut} initialQuery={initialQuery} initialOpen={initialOpen} only={only} />;
 }

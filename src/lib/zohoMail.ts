@@ -23,6 +23,8 @@ type Mailbox = {
   refreshToken: string;
   token?: { value: string; expiresAt: number };
   folders?: { inbox: string; sent: string; named?: Record<string, string> }; // read once, for checking replies and filing sent emails
+  /** The account's own address: when it isn't `address`, `address` is an alias whose emails land in this mailbox. */
+  primary?: string;
   connectedAt: string;
   connectedBy: string;
 };
@@ -71,7 +73,7 @@ export async function connectMailbox(input: { address: string; code: string; cli
     throw new Error(can.length ? `This Zoho login can't send as ${address} (it can send as ${can.join(", ")}) — sign in as ${address} and generate the code again` : `No Zoho Mail account found for this login (${json.status?.description ?? "check the scopes"})`);
   }
   const doc: Mailbox = {
-    _id: keyOf(address), address, accountId: String(account.accountId), clientId, clientSecret, refreshToken: t.refresh_token,
+    _id: keyOf(address), address, accountId: String(account.accountId), primary: (account.primaryEmailAddress ?? account.mailboxAddress ?? "").toLowerCase() || undefined, clientId, clientSecret, refreshToken: t.refresh_token,
     token: { value: t.access_token!, expiresAt: Date.now() + (t.expires_in ?? 3600) * 1000 },
     connectedAt: new Date().toISOString(), connectedBy: input.by,
   };
@@ -138,8 +140,8 @@ export async function sendMail(from: string, mail: { to: string; subject: string
 
 /* ---------------- Reading replies and filing sent emails (learn@ — the gratitude emails) ---------------- */
 
-export type MailItem = { messageId: string; threadId?: string; folderId: string; fromAddress: string; subject: string; receivedTime: number; summary?: string };
-type RawItem = { messageId?: string | number; threadId?: string | number; folderId?: string | number; fromAddress?: string; sender?: string; subject?: string; receivedTime?: string | number; summary?: string };
+export type MailItem = { messageId: string; threadId?: string; folderId: string; fromAddress: string; subject: string; receivedTime: number; summary?: string; /** To and Cc, lower case. */ to?: string; hasAttachment?: boolean };
+type RawItem = { messageId?: string | number; threadId?: string | number; folderId?: string | number; fromAddress?: string; sender?: string; subject?: string; receivedTime?: string | number; summary?: string; toAddress?: string; ccAddress?: string; hasAttachment?: string | number | boolean };
 
 /** A call on the mailbox's account, refreshing the token once if Zoho says it's no longer valid. */
 async function mailboxCall<T>(m: Mailbox, path: string, init?: RequestInit): Promise<T> {
@@ -214,7 +216,33 @@ export async function latestMail(address: string, folder: "inbox" | "sent" | { n
   return rows.filter((r) => r.messageId != null).map((r) => ({
     messageId: String(r.messageId), threadId: r.threadId != null ? String(r.threadId) : undefined, folderId: String(r.folderId ?? folderId),
     fromAddress: (r.fromAddress ?? r.sender ?? "").toLowerCase(), subject: r.subject ?? "", receivedTime: Number(r.receivedTime ?? 0), summary: r.summary,
+    to: `${r.toAddress ?? ""} ${r.ccAddress ?? ""}`.replace(/&lt;/g, "<").replace(/&gt;/g, ">").toLowerCase(), hasAttachment: r.hasAttachment === true || r.hasAttachment === "1" || r.hasAttachment === 1,
   }));
+}
+
+/** Is `address` an alias delivered into someone else's mailbox (so only emails sent to it are its own)? */
+export async function isAliasMailbox(address: string): Promise<boolean> {
+  const m = await mailbox(address);
+  return Boolean(m.primary && m.primary !== m.address);
+}
+
+/** An email's attachments (Zoho Mail: …/attachmentinfo). */
+export async function mailAttachments(address: string, folderId: string, messageId: string): Promise<{ id: string; name: string; size: number }[]> {
+  const m = await mailbox(address);
+  type Info = { attachments?: { attachmentId?: string | number; attachmentName?: string; attachmentSize?: string | number }[] };
+  const data = await mailboxGet<Info>(m, `/folders/${folderId}/messages/${messageId}/attachmentinfo`);
+  return (data?.attachments ?? []).filter((a) => a.attachmentId != null).map((a) => ({ id: String(a.attachmentId), name: a.attachmentName ?? "attachment", size: Number(a.attachmentSize ?? 0) }));
+}
+
+/** One attachment's bytes. */
+export async function mailAttachmentBytes(address: string, folderId: string, messageId: string, attachmentId: string): Promise<Uint8Array> {
+  const m = await mailbox(address);
+  const url = `${MAIL_API}/api/accounts/${m.accountId}/folders/${folderId}/messages/${messageId}/attachments/${encodeURIComponent(attachmentId)}`;
+  const get = async (force: boolean) => fetch(url, { headers: { Authorization: `Zoho-oauthtoken ${await accessFor(m, force)}` }, cache: "no-store" });
+  let r = await get(false);
+  if (r.status === 401) r = await get(true);
+  if (!r.ok) throw new Error(`Zoho Mail didn't give the attachment (${r.status})`);
+  return new Uint8Array(await r.arrayBuffer());
 }
 
 /** One email's body (HTML), to show a reply on the card. */

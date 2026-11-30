@@ -1,0 +1,558 @@
+import "server-only";
+import { createHash } from "crypto";
+import { Binary } from "mongodb";
+import { db } from "./db";
+import { candidates, memoryKey, type CatalogItem, type Memory } from "./boq";
+import { type PoLine, type PoStep, type QuoteForMatch, type QuoteHit, type ShipLite, type StepMark, PO_STEPS, guessCustomer, poDateOf, poLines, rankQuotes, shipmentsOf, stepOf } from "./poIntake";
+import type { ZItem } from "./zoho";
+
+/*
+ * Logistics Follow-ups, the server side (poIntake.ts has the rules). A purchase order is kept in `logiPos` with its PDF
+ * (under 10 MB), the PDF's text, the items read off it (and what each was matched to), its customer, the quotation it
+ * answers or the one made from it, the PI made, and its story steps. Emails to po@thinkhealth.in are looked at when the
+ * page opens (at most every 3 minutes) or on "Check po@ now"; each email is read once (`logiMail`), each PDF on it
+ * becomes a PO. A PO can also be added by hand (one that came on WhatsApp).
+ */
+
+export const PO_MAILBOX = "po@thinkhealth.in";
+const MAX_PDF = 10 * 1024 * 1024;
+const CHECK_EVERY_MS = 3 * 60_000;
+const MAX_TEXT = 120_000;
+
+type Src = { kind: "mail"; from: string; subject: string; at: string; messageId: string; folderId: string; attachmentId: string } | { kind: "upload"; by: string };
+export type PoDoc = {
+  _id: string;
+  source: Src;
+  fileName: string;
+  size: number;
+  /** The file (a PDF, or a picture of the PO); none when the PO was written in the email itself. */
+  pdf?: Binary;
+  /** application/pdf, image/jpeg, image/png; missing = PDF (older ones). */
+  mime?: string;
+  /** sha256 of the file: the same PO forwarded again or also added by hand is kept once. */
+  hash?: string;
+  text: string;
+  /** "due": a scan, its picture still to be read by a browser that has the page open. */
+  look: "no" | "due" | "done" | "failed";
+  poNumber: string;
+  poDate?: string;
+  customerId?: string;
+  customerName?: string;
+  /** How the customer was found: by email, company domain, name on the PO, or picked by someone. */
+  customerHow?: "email" | "domain" | "name" | "picked";
+  lines: PoLine[];
+  /** Case 1: our quotation it answers (picked); case 2: the quotation made from it. */
+  quote?: { id: string; number: string; made: boolean; sent: boolean; at: string; by: string };
+  pi?: { id: string; number: string; at: string; by: string; poAttached: boolean };
+  steps: Partial<Record<PoStep, StepMark>>;
+  hidden?: StepMark;
+  createdAt: string;
+};
+
+const pos = async () => (await db()).collection<PoDoc>("logiPos");
+const kv = async () => (await db()).collection<{ _id: string; at?: string; error?: string }>("kv");
+const newId = () => `po_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+const now = () => new Date().toISOString();
+
+/* ---------------- Reading a PDF ---------------- */
+
+const IMAGE = /\.(jpe?g|png)$/i;
+const mimeOf = (name: string) => (/\.png$/i.test(name) ? "image/png" : /\.jpe?g$/i.test(name) ? "image/jpeg" : "application/pdf");
+const hashOf = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+/** A PO already here with the same file (forwarded again, or also added by hand). */
+async function sameFile(hash: string): Promise<PoDoc | null> {
+  return (await pos()).findOne({ hash }, { projection: { pdf: 0, text: 0 } });
+}
+/** An email that reads like a PO although nothing is attached (the order typed in the email). */
+const PO_SUBJECT = /\b(p\.?\s?o\.?|purchase\s*order|work\s*order|order\s*(no|number|confirm|placed|for))\b/i;
+const htmlText = (html: string) => html.replace(/<(br|\/p|\/div|\/tr|\/li)[^>]*>/gi, "\n").replace(/<\/t[dh]>/gi, " ").replace(/<[^>]+>/g, " ")
+  .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"')
+  .split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n");
+
+async function readPdf(bytes: Uint8Array, mime = "application/pdf"): Promise<{ text: string; look: PoDoc["look"] }> {
+  if (mime.startsWith("image/")) return { text: "", look: "due" }; // a photo of the PO: read in the browser
+  const { pdfText } = await import("./invoiceConverter");
+  const text = (await pdfText(bytes).catch(() => "")).slice(0, MAX_TEXT);
+  // Little text, or no item table: probably a scan; the browser reads its picture.
+  const thin = text.replace(/\s+/g, "").length < 300 || !poLines(text).length;
+  return { text, look: thin ? "due" : "no" };
+}
+
+async function customersLite() {
+  return (await (await db()).collection<{ _id: string; name?: string; email?: string }>("zohoCustomers").find({}, { projection: { name: 1, email: 1 } }).toArray())
+    .map((c) => ({ id: String(c._id), name: String(c.name ?? ""), email: c.email ? String(c.email) : undefined })).filter((c) => c.name);
+}
+
+/** Fills what the text tells: PO number and date, the customer (unless picked), the items (picks kept). */
+async function understand(doc: Omit<PoDoc, "_id"> & { _id?: string }, from = ""): Promise<void> {
+  const { poFromText } = await import("./invoiceConverterRules");
+  if (!doc.poNumber) doc.poNumber = (poFromText(doc.text) ?? "").slice(0, 60);
+  doc.poDate = doc.poDate ?? poDateOf(doc.text);
+  if (doc.customerHow !== "picked") {
+    const c = guessCustomer(from, doc.text, await customersLite());
+    if (c) Object.assign(doc, { customerId: c.id, customerName: c.name, customerHow: c.how });
+  }
+  const kept = new Map(doc.lines.filter((l) => l.picked).map((l) => [l.text.toLowerCase(), l]));
+  const read = poLines(doc.text).map((l) => kept.get(l.text.toLowerCase()) ?? { ...l });
+  const handAdded = doc.lines.filter((l) => l.id.startsWith("hand:"));
+  doc.lines = await matchLines([...read, ...handAdded]);
+}
+
+/* ---------------- Items ---------------- */
+
+async function catalogFull(): Promise<CatalogItem[]> {
+  const items = (await (await kv()).findOne({ _id: "zoho_items" }) as { items?: ZItem[] } | null)?.items ?? [];
+  return items.map((i) => ({ id: i.id, name: i.name, rate: i.rate, unit: i.unit, gst: i.gst, active: i.active, service: i.service }));
+}
+async function memory(): Promise<Map<string, Memory>> {
+  const rows = await (await db()).collection<{ _id: string; itemId?: string; rate?: number }>("boqMemory").find({}).toArray();
+  return new Map(rows.map((m) => [m._id, { key: m._id, itemId: m.itemId, rate: m.rate }]));
+}
+/** Lines not picked by someone: the closest item (Sheet → Quotation's matching and memory), when close enough. */
+async function matchLines(lines: PoLine[]): Promise<PoLine[]> {
+  const [items, mem] = await Promise.all([catalogFull(), memory()]);
+  const active = items.filter((i) => i.active !== false);
+  return lines.map((l) => {
+    if (l.picked) return l;
+    const best = candidates({ item: l.text, make: "" }, active, mem, 1)[0];
+    return best && best.score >= 0.45 ? { ...l, itemId: best.itemId, score: best.score } : { ...l, itemId: undefined, score: undefined };
+  });
+}
+
+/** Stock on hand per item (Zoho Analytics' copy, up to 6 hours old). */
+async function onHand(): Promise<Map<string, number>> {
+  const { copyTables } = await import("./analytics/source");
+  const { onHandByItem } = await import("./analytics/build");
+  const t = await copyTables(undefined, true).catch(() => null);
+  return t ? onHandByItem(t) : new Map();
+}
+
+/* ---------------- po@ mailbox ---------------- */
+
+export type MailState = { connected: boolean; at?: string; error?: string };
+export async function mailState(): Promise<MailState> {
+  const { mailboxInfo } = await import("./zohoMail");
+  const [info, st] = await Promise.all([mailboxInfo(PO_MAILBOX).catch(() => null), (await kv()).findOne({ _id: "logi_mail" })]);
+  return { connected: Boolean(info), at: st?.at, error: st?.error };
+}
+
+/** Looks at po@'s newest emails; every PDF on an email not read before becomes a PO. `force`: even if just looked. */
+export async function checkPoMail(force = false): Promise<{ added: number; looked: boolean }> {
+  const { mailboxInfo, latestMail, isAliasMailbox, mailAttachments, mailAttachmentBytes, mailContent } = await import("./zohoMail");
+  const info = await mailboxInfo(PO_MAILBOX);
+  if (!info) return { added: 0, looked: false };
+  const k = await kv();
+  const st = await k.findOne({ _id: "logi_mail" });
+  if (!force && st?.at && Date.now() - Date.parse(st.at) < CHECK_EVERY_MS) return { added: 0, looked: false };
+  await k.updateOne({ _id: "logi_mail" }, { $set: { at: now() } }, { upsert: true });
+  try {
+    const alias = await isAliasMailbox(PO_MAILBOX);
+    // Only emails from a week before po@ was connected on (not years of old mail).
+    const since = Date.parse(info.connectedAt) - 7 * 86_400_000;
+    const mails = (await latestMail(PO_MAILBOX, "inbox", 50)).filter((m) => m.receivedTime >= since && (!alias || (m.to ?? "").includes(PO_MAILBOX)));
+    const seen = (await db()).collection<{ _id: string; at: string; pdfs: number }>("logiMail");
+    const done = new Set((await seen.find({ _id: { $in: mails.map((m) => m.messageId) } }, { projection: { _id: 1 } }).toArray()).map((x) => x._id));
+    let added = 0;
+    for (const m of mails.filter((x) => !done.has(x.messageId)).slice(0, 10)) {
+      const at = new Date(m.receivedTime || Date.now()).toISOString();
+      const source = (attachmentId: string): Src => ({ kind: "mail", from: m.fromAddress, subject: m.subject.slice(0, 300), at, messageId: m.messageId, folderId: m.folderId, attachmentId });
+      // PDFs, and photos of a PO (small pictures are logos and signatures).
+      const files = m.hasAttachment === false ? [] : (await mailAttachments(PO_MAILBOX, m.folderId, m.messageId))
+        .filter((a) => a.size <= MAX_PDF && (/\.pdf$/i.test(a.name) || (IMAGE.test(a.name) && a.size >= 60_000)));
+      for (const a of files) {
+        const bytes = await mailAttachmentBytes(PO_MAILBOX, m.folderId, m.messageId, a.id);
+        const hash = hashOf(bytes);
+        if (await sameFile(hash)) continue;
+        const mime = mimeOf(a.name);
+        const { text, look } = await readPdf(bytes, mime);
+        const doc: PoDoc = {
+          _id: newId(), source: source(a.id), fileName: a.name.slice(0, 200), size: bytes.length, pdf: new Binary(Buffer.from(bytes)), mime, hash,
+          text, look, poNumber: "", lines: [], steps: { received: { at, by: "po@ email" } }, createdAt: now(),
+        };
+        await understand(doc, m.fromAddress);
+        await (await pos()).insertOne(doc);
+        added++;
+      }
+      // Nothing attached, but it reads like an order: the email itself is the PO.
+      if (!files.length && PO_SUBJECT.test(`${m.subject} ${m.summary ?? ""}`)) {
+        const text = htmlText(await mailContent(PO_MAILBOX, m.folderId, m.messageId)).slice(0, MAX_TEXT);
+        if (text.length > 40) {
+          const doc: PoDoc = {
+            _id: newId(), source: source(""), fileName: `Email: ${m.subject || "(no subject)"}`.slice(0, 200), size: 0, text, look: "no",
+            poNumber: "", lines: [], steps: { received: { at, by: "po@ email" } }, createdAt: now(),
+          };
+          await understand(doc, m.fromAddress);
+          await (await pos()).insertOne(doc);
+          added++;
+        }
+      }
+      await seen.updateOne({ _id: m.messageId }, { $set: { at: now(), pdfs: files.length } }, { upsert: true });
+    }
+    await k.updateOne({ _id: "logi_mail" }, { $unset: { error: "" } });
+    return { added, looked: true };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    await k.updateOne({ _id: "logi_mail" }, { $set: { error: msg.slice(0, 300) } });
+    throw e;
+  }
+}
+
+/** A PO added by hand (it came another way). */
+export async function addPoUpload(file: File, by: string): Promise<string> {
+  if (file.size > MAX_PDF) throw new Error("The file is over 10 MB.");
+  const isPdf = /pdf/i.test(file.type) || /\.pdf$/i.test(file.name);
+  if (!isPdf && !IMAGE.test(file.name)) throw new Error("Add a PDF, or a photo of the PO (JPG or PNG).");
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const hash = hashOf(bytes);
+  const twin = await sameFile(hash);
+  if (twin) throw new Error(`This PO is already here${twin.customerName ? ` (${twin.customerName}` : " ("}${twin.poNumber ? `, PO ${twin.poNumber}` : ""}, ${twin.fileName}).`);
+  const mime = isPdf ? "application/pdf" : mimeOf(file.name);
+  const { text, look } = await readPdf(bytes, mime);
+  const doc: PoDoc = { _id: newId(), source: { kind: "upload", by }, fileName: file.name.slice(0, 200), size: bytes.length, pdf: new Binary(Buffer.from(bytes)), mime, hash, text, look, poNumber: "", lines: [], steps: { received: { at: now(), by } }, createdAt: now() };
+  await understand(doc);
+  await (await pos()).insertOne(doc);
+  return doc._id;
+}
+
+/* ---------------- The page ---------------- */
+
+export type PoLineView = PoLine & { itemName?: string; onHand: number | null; service?: boolean; unitRate?: number };
+/** `ships`: the order's SureShip shipments (by its PI, or an invoice made from it). */
+export type PoView = Omit<PoDoc, "pdf" | "text" | "lines"> & { lines: PoLineView[]; step: PoStep | "done"; hasPdf: boolean; textLength: number; ships: ShipLite[] };
+
+/** Each PI's invoice numbers (an invoice's reference names its PI). */
+async function invoicesByPi(): Promise<Map<string, string[]>> {
+  const { piOf } = await import("./invoiceConverterRules");
+  const rows = await (await db()).collection<{ kind: string; row: Record<string, unknown> }>("salesDocs").find({ kind: "invoices" }, { projection: { kind: 1, "row.reference_number": 1, "row.invoice_number": 1, "row.status": 1 } }).toArray();
+  const m = new Map<string, string[]>();
+  for (const r of rows) {
+    const pi = piOf(r.row.reference_number);
+    if (!pi || String(r.row.status ?? "") === "void") continue;
+    m.set(pi, [...(m.get(pi) ?? []), String(r.row.invoice_number ?? "")]);
+  }
+  return m;
+}
+
+export async function poList(showHidden = false): Promise<PoView[]> {
+  const [docs, items, stock] = await Promise.all([
+    (await pos()).find(showHidden ? {} : { hidden: { $exists: false } }, { projection: { pdf: 0, text: 0 } }).sort({ createdAt: -1 }).limit(300).toArray(),
+    catalogFull(), onHand(),
+  ]);
+  const { refreshShipments } = await import("./sureship");
+  const withPi = docs.some((d) => d.pi);
+  const [ships, piInv] = withPi ? await Promise.all([refreshShipments().catch(() => [] as ShipLite[]), invoicesByPi()]) : [[] as ShipLite[], new Map<string, string[]>()];
+  const lens = new Map((await (await pos()).aggregate<{ _id: string; n: number }>([{ $match: { _id: { $in: docs.map((d) => d._id) } } }, { $project: { n: { $strLenCP: { $ifNull: ["$text", ""] } } } }]).toArray()).map((x) => [x._id, x.n]));
+  const byId = new Map(items.map((i) => [i.id, i]));
+  return docs.map((d) => ({
+    ...d,
+    hasPdf: d.size > 0,
+    textLength: lens.get(d._id) ?? 0,
+    step: stepOf(d.steps),
+    ships: d.pi ? shipmentsOf(ships, d.pi.number, piInv.get(d.pi.number) ?? []) : [],
+    lines: d.lines.map((l) => {
+      const it = l.itemId ? byId.get(l.itemId) : undefined;
+      return { ...l, itemName: it?.name, service: it?.service, unitRate: it?.rate, onHand: it ? (it.service ? null : Math.round(stock.get(it.id) ?? 0)) : null };
+    }),
+  }));
+}
+
+/** Items to pick from: id, name, rate, stock (active ones). */
+export async function itemChoices(): Promise<{ id: string; name: string; rate: number | null; onHand: number | null; service: boolean; gst: number | null }[]> {
+  const [items, stock] = await Promise.all([catalogFull(), onHand()]);
+  return items.filter((i) => i.active !== false).map((i) => ({ id: i.id, name: i.name, rate: i.rate ?? null, service: Boolean(i.service), gst: i.gst ?? null, onHand: i.service ? null : Math.round(stock.get(i.id) ?? 0) }));
+}
+
+/** Closest items for one line (the picker's first suggestions). */
+export async function suggestions(text: string): Promise<{ itemId: string; score: number }[]> {
+  const [items, mem] = await Promise.all([catalogFull(), memory()]);
+  return candidates({ item: text, make: "" }, items.filter((i) => i.active !== false), mem, 6);
+}
+
+export async function customerSearch(q: string): Promise<{ id: string; name: string }[]> {
+  const t = q.trim().toLowerCase();
+  if (t.length < 2) return [];
+  const all = await customersLite();
+  const starts = all.filter((c) => c.name.toLowerCase().startsWith(t));
+  const has = all.filter((c) => !c.name.toLowerCase().startsWith(t) && c.name.toLowerCase().includes(t));
+  return [...starts, ...has].slice(0, 20).map(({ id, name }) => ({ id, name }));
+}
+
+async function one(id: string): Promise<PoDoc> {
+  const d = await (await pos()).findOne({ _id: id });
+  if (!d) throw new Error("That PO isn't here any more. Refresh the page.");
+  return d;
+}
+export async function poPdf(id: string): Promise<{ bytes: Uint8Array; name: string; mime: string }> {
+  const d = await one(id);
+  if (!d.pdf) throw new Error("This PO was written in the email; there's no file.");
+  return { bytes: new Uint8Array(d.pdf.buffer), name: d.fileName, mime: d.mime ?? "application/pdf" };
+}
+/** The text the PO was read from (an email PO's own words). */
+export async function poText(id: string): Promise<string> {
+  return (await one(id)).text;
+}
+export async function isDuePo(id: string): Promise<boolean> {
+  return (await (await pos()).findOne({ _id: id }, { projection: { look: 1 } }))?.look === "due";
+}
+/** The words a browser read off the scan's first page (null = it couldn't): the PO is understood again. */
+export async function savePoPicture(id: string, words: string | null): Promise<void> {
+  const d = await one(id);
+  if (d.look !== "due") return;
+  if (words === null) { await (await pos()).updateOne({ _id: id }, { $set: { look: "failed" } }); return; }
+  d.text = `${d.text}\n${words}`.slice(-MAX_TEXT);
+  d.look = "done";
+  await understand(d, d.source.kind === "mail" ? d.source.from : "");
+  const { _id, pdf: _p, ...rest } = d; void _p;
+  await (await pos()).updateOne({ _id }, { $set: rest });
+}
+
+/* ---------------- Changes from the page ---------------- */
+
+const cleanNum = (v: unknown, max: number): number | null => {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 && n <= max ? Math.round(n * 1000) / 1000 : null;
+};
+
+export async function setCustomer(id: string, customerId: string): Promise<void> {
+  const c = (await customersLite()).find((x) => x.id === customerId);
+  if (!c) throw new Error("That customer isn't in Zoho Books.");
+  const d = await one(id);
+  if (d.quote || d.pi) throw new Error("A quotation or PI is already made for this PO, so its customer stays.");
+  await (await pos()).updateOne({ _id: id }, { $set: { customerId: c.id, customerName: c.name, customerHow: "picked" } });
+}
+export async function setPoNumber(id: string, raw: unknown): Promise<void> {
+  await (await pos()).updateOne({ _id: id }, { $set: { poNumber: String(raw ?? "").trim().slice(0, 60) } });
+}
+
+/** One line changed (its words, qty, rate, item) — or added (no lineId), or taken out (remove). Picks are remembered. */
+export async function saveLine(id: string, input: { lineId?: string; text?: unknown; qty?: unknown; rate?: unknown; itemId?: unknown; remove?: boolean }, by: string): Promise<void> {
+  const d = await one(id);
+  const lines = [...d.lines];
+  const at = input.lineId ? lines.findIndex((l) => l.id === input.lineId) : -1;
+  if (input.lineId && at < 0) throw new Error("That line isn't on this PO any more. Refresh the page.");
+  if (input.remove) { lines.splice(at, 1); await (await pos()).updateOne({ _id: id }, { $set: { lines } }); return; }
+  const was: PoLine = at >= 0 ? lines[at] : { id: `hand:${Date.now().toString(36)}`, text: "", qty: 1, rate: null };
+  const next: PoLine = { ...was };
+  if (input.text !== undefined) next.text = String(input.text).replace(/\s+/g, " ").trim().slice(0, 300);
+  if (input.qty !== undefined) next.qty = cleanNum(input.qty, 1_000_000);
+  if (input.rate !== undefined) next.rate = cleanNum(input.rate, 100_000_000);
+  if (input.itemId !== undefined) {
+    const itemId = String(input.itemId ?? "");
+    if (itemId) {
+      if (!(await catalogFull()).some((i) => i.id === itemId)) throw new Error("That item isn't in our Zoho items.");
+      Object.assign(next, { itemId, score: 1, picked: true });
+      if (next.text) await (await db()).collection("boqMemory").updateOne({ _id: memoryKey(next.text) } as never, { $set: { itemId, at: now(), by } }, { upsert: true });
+    } else Object.assign(next, { itemId: undefined, score: undefined, picked: true });
+  }
+  if (!next.text && !next.itemId) throw new Error("Type what the item is.");
+  if (at >= 0) lines[at] = next; else lines.push(next);
+  await (await pos()).updateOne({ _id: id }, { $set: { lines } });
+}
+
+/** A line with no item of ours: the item is made in Zoho Books (goods, this name, rate and GST) and put on the line. */
+export async function createItemForLine(id: string, lineId: string, input: { name?: unknown; rate?: unknown; gst?: unknown; service?: unknown; hsn?: unknown }, by: string): Promise<{ itemId: string; name: string }> {
+  const { booksApi } = await import("./quotations");
+  const { GST_TAXES } = await import("./itemEdit");
+  const d = await one(id);
+  const line = d.lines.find((l) => l.id === lineId);
+  if (!line) throw new Error("That line isn't on this PO any more. Refresh the page.");
+  const name = String(input.name ?? "").replace(/\s+/g, " ").trim().slice(0, 100);
+  if (name.length < 3) throw new Error("Give the item a name.");
+  const items = await catalogFull();
+  const same = items.find((i) => i.name.trim().toLowerCase() === name.toLowerCase());
+  if (same) throw new Error(`"${same.name}" is already an item. Pick it instead.`);
+  const rate = cleanNum(input.rate, 100_000_000) ?? 0;
+  const gst = String(input.gst ?? "18");
+  const tax = GST_TAXES[gst];
+  const service = input.service === true;
+  const hsn = String(input.hsn ?? "").replace(/\D/g, "").slice(0, 8);
+  const body: Record<string, unknown> = {
+    name, rate, product_type: service ? "service" : "goods", unit: "pcs",
+    ...(hsn ? { hsn_or_sac: hsn } : {}),
+    ...(tax ? { item_tax_preferences: [{ tax_id: tax.intra, tax_specification: "intra" }, { tax_id: tax.inter, tax_specification: "inter" }] } : {}),
+  };
+  const made = (await booksApi("POST", "/items", {}, body)).item as Record<string, unknown> | undefined;
+  const itemId = String(made?.item_id ?? "");
+  if (!itemId) throw new Error("Zoho Books didn't say which item it made. Check Items in Zoho.");
+  // On our copy now, so it shows everywhere without waiting for the next item read.
+  const k = (await db()).collection<{ _id: string; items?: ZItem[] }>("kv");
+  await k.updateOne({ _id: "zoho_items" }, { $push: { items: { id: itemId, name, rate, active: true, gst: Number(gst) || 0, unit: "pcs", ...(service ? { service: true } : {}) } } });
+  await saveLine(id, { lineId, itemId }, by);
+  return { itemId, name };
+}
+
+/* ---------------- Quotations ---------------- */
+
+type QuoteRow = { _id: string; id: string; lmt?: string; row: Record<string, unknown> };
+/** A quotation's lines: our copy of it when kept, else Zoho once (kept by its last change). */
+async function quoteLines(id: string, lmt: string): Promise<QuoteForMatch["lines"]> {
+  const database = await db();
+  const cache = database.collection<{ _id: string; lmt: string; lines: QuoteForMatch["lines"] }>("logiQuoteLines");
+  const kept = await cache.findOne({ _id: id });
+  if (kept && kept.lmt === lmt) return kept.lines;
+  type Li = { item_id?: string; name?: string; quantity?: number };
+  let li: Li[] | undefined;
+  for (const c of ["salesDetails", "zohoDocs"]) {
+    const d = await database.collection<{ _id: string; lmt?: string; doc?: { line_items?: Li[]; last_modified_time?: string } }>(c).findOne({ _id: `estimates:${id}` });
+    if (d?.doc?.line_items && (!lmt || !d.doc.last_modified_time || d.doc.last_modified_time.slice(0, 19) === lmt.slice(0, 19))) { li = d.doc.line_items; break; }
+  }
+  if (!li) {
+    const { booksApi } = await import("./quotations");
+    li = ((await booksApi("GET", `/estimates/${id}`)).estimate as { line_items?: Li[] } | undefined)?.line_items ?? [];
+  }
+  const lines = li.map((l) => ({ itemId: String(l.item_id ?? ""), name: String(l.name ?? ""), qty: Number(l.quantity) || 0 }));
+  await cache.replaceOne({ _id: id }, { lmt, lines }, { upsert: true });
+  return lines;
+}
+
+/** The customer's quotations of the last year, the best match for this PO first (at most 12 looked at). */
+export async function quotesFor(id: string): Promise<QuoteHit[]> {
+  const d = await one(id);
+  if (!d.customerId) return [];
+  const from = new Date(Date.now() - 365 * 86_400_000).toISOString().slice(0, 10);
+  const rows = (await (await db()).collection<QuoteRow>("salesDocs").find({ kind: "estimates", "row.customer_id": d.customerId }).toArray())
+    .filter((r) => String(r.row.date ?? "") >= from && !/void/i.test(String(r.row.status ?? "")))
+    .sort((a, b) => String(b.row.date ?? "").localeCompare(String(a.row.date ?? ""))).slice(0, 12);
+  const quotes: QuoteForMatch[] = [];
+  for (const r of rows) {
+    quotes.push({
+      id: r.id, number: String(r.row.estimate_number ?? ""), date: String(r.row.date ?? ""), status: String(r.row.status ?? ""), total: Number(r.row.total) || 0,
+      lines: await quoteLines(r.id, String(r.lmt ?? r.row.last_modified_time ?? "")),
+    });
+  }
+  return rankQuotes(quotes, d.lines.map((l) => l.itemId).filter((x): x is string => Boolean(x)), d.text);
+}
+
+/** Case 1: this quotation is the one the PO answers. */
+export async function pickQuote(id: string, estimateId: string, by: string): Promise<void> {
+  const d = await one(id);
+  if (d.pi) throw new Error(`The PI ${d.pi.number} is already made for this PO.`);
+  const row = await (await db()).collection<QuoteRow>("salesDocs").findOne({ _id: `estimates:${estimateId}` });
+  if (!row || String(row.row.customer_id) !== d.customerId) throw new Error("That quotation isn't this customer's.");
+  await (await pos()).updateOne({ _id: id }, { $set: { quote: { id: estimateId, number: String(row.row.estimate_number ?? ""), made: false, sent: String(row.row.status) !== "draft", at: now(), by } } });
+}
+
+/** Case 2: a quotation made in Zoho Books from the PO's lines (each needs an item); emailed to the customer when `send`. */
+export async function makeQuote(id: string, send: boolean, me: { id: string; name: string }): Promise<{ number: string; estimateId: string }> {
+  const { booksApi, createQuote } = await import("./quotations");
+  const { salespersonFor } = await import("./performa");
+  const d = await one(id);
+  if (!d.customerId) throw new Error("Pick the customer first.");
+  if (d.quote) throw new Error(`${d.quote.number} is already this PO's quotation.`);
+  const missing = d.lines.filter((l) => !l.itemId);
+  if (!d.lines.length) throw new Error("No items on this PO yet. Add them first.");
+  if (missing.length) throw new Error(`Match or make an item for: ${missing.map((l) => l.text.slice(0, 40)).join(", ")}.`);
+  const items = new Map((await catalogFull()).map((i) => [i.id, i]));
+  const lines = d.lines.map((l) => ({ itemId: l.itemId!, qty: l.qty && l.qty > 0 ? l.qty : 1, rate: l.rate ?? items.get(l.itemId!)?.rate ?? 0 }));
+  // Who it goes to: the person who sent the PO, else the customer's main contact.
+  type Person = { contact_person_id?: string; email?: string; is_primary_contact?: boolean };
+  const people = (((await booksApi("GET", `/contacts/${d.customerId}`)).contact as { contact_persons?: Person[] } | undefined)?.contact_persons ?? []).filter((p) => p.contact_person_id);
+  const from = d.source.kind === "mail" ? d.source.from.toLowerCase() : "";
+  const to = people.filter((p) => from && p.email?.toLowerCase() === from);
+  const chosen = (to.length ? to : people.filter((p) => p.is_primary_contact && p.email)).slice(0, 3);
+  if (send && !chosen.length) throw new Error("This customer has no contact person with an email in Zoho. Add one there, or make the quotation without emailing.");
+  const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+  const made = await createQuote({
+    customerId: d.customerId, contactPersonIds: chosen.map((p) => String(p.contact_person_id)), lines, send,
+    details: { sendToCrm: "No", reminderFrequency: "None", reminderDate: today, salesperson: await salespersonFor(me), ...(d.poNumber ? { reference: d.poNumber.slice(0, 50) } : {}) },
+  });
+  if (!made.estimateId) throw new Error("Zoho Books took the quotation but didn't say which it is. Check Quotes in Zoho.");
+  await (await db()).collection("quotationsSent").insertOne({ _id: made.estimateId, number: made.number, customerId: d.customerId, customerName: d.customerName ?? "", total: made.total, sent: send, status: made.status, by: me.name, byId: me.id, at: now(), lines: lines.length } as never);
+  await (await pos()).updateOne({ _id: id }, { $set: { quote: { id: made.estimateId, number: made.number, made: true, sent: send, at: now(), by: me.name } } });
+  return { number: made.number, estimateId: made.estimateId };
+}
+
+/** The PI from the PO's quotation, with the PO number on it and the PO's PDF attached. */
+export async function makePi(id: string, me: { id: string; name: string }): Promise<{ number: string; poAttached: boolean }> {
+  const { convertToPerforma, salespersonFor } = await import("./performa");
+  const { attachPiPo } = await import("./piFiles");
+  const { itemSets } = await import("./zoho");
+  const d = await one(id);
+  if (d.pi) throw new Error(`The PI ${d.pi.number} is already made for this PO.`);
+  if (!d.quote) throw new Error("Pick the quotation first (or make one from the PO).");
+  // Two clicks / two people: the second waits for nothing — the PO is marked while Zoho works.
+  const lock = await (await pos()).updateOne({ _id: id, pi: { $exists: false }, piBusy: { $exists: false } } as never, { $set: { piBusy: now() } } as never);
+  if (!lock.modifiedCount) throw new Error("The PI is being made already. Refresh in a minute.");
+  try {
+    if (d.quote.made) { const { setQuoteStatus } = await import("./quotations"); await setQuoteStatus(d.quote.id, "accepted").catch(() => {}); }
+    const items = ((await (await kv()).findOne({ _id: "zoho_items" })) as { items?: ZItem[] } | null)?.items ?? [];
+    const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+    const draft = await convertToPerforma(d.quote.id, null, itemSets(items).training, today, await salespersonFor(me));
+    let poAttached = false;
+    if (d.pdf) {
+      try {
+        await attachPiPo(draft.salesorderId, new File([new Uint8Array(d.pdf.buffer)], d.fileName || "PO.pdf", { type: "application/pdf" }), d.poNumber || undefined);
+        poAttached = true;
+      } catch (e) { console.error(`[logistics po] PO on PI ${draft.number}: ${e instanceof Error ? e.message : e}`); }
+    } else if (d.poNumber) {
+      const { setPiPo } = await import("./piFiles");
+      await setPiPo(draft.salesorderId, d.poNumber).catch(() => {});
+    }
+    await (await pos()).updateOne({ _id: id }, { $set: { pi: { id: draft.salesorderId, number: draft.number, at: now(), by: me.name, poAttached } }, $unset: { piBusy: "" } } as never);
+    return { number: draft.number, poAttached };
+  } catch (e) {
+    await (await pos()).updateOne({ _id: id }, { $unset: { piBusy: "" } } as never);
+    throw e;
+  }
+}
+
+/** Forget the picked / made quotation (before a PI): pick another. A made one stays in Zoho. */
+export async function dropQuote(id: string): Promise<void> {
+  const d = await one(id);
+  if (d.pi) throw new Error(`The PI ${d.pi.number} is already made from it.`);
+  await (await pos()).updateOne({ _id: id }, { $unset: { quote: "" } });
+}
+
+/* ---------------- The story ---------------- */
+
+/** The next step done (only the first not done), with an optional note, or the last one undone. */
+export async function markStep(id: string, step: PoStep, undo: boolean, by: string, note?: unknown): Promise<void> {
+  const d = await one(id);
+  const keys = PO_STEPS.map((s) => s.key);
+  if (undo) {
+    const last = [...keys].reverse().find((k) => d.steps[k]);
+    if (last !== step || step === "received") throw new Error("Only the last step done can be undone.");
+    await (await pos()).updateOne({ _id: id }, { $unset: { [`steps.${step}`]: "" } });
+    return;
+  }
+  if (stepOf(d.steps) !== step) throw new Error("Do the steps in order.");
+  const text = typeof note === "string" ? note.replace(/\s+/g, " ").trim().slice(0, 300) : "";
+  await (await pos()).updateOne({ _id: id }, { $set: { [`steps.${step}`]: { at: now(), by, ...(text ? { note: text } : {}) } } });
+}
+
+/** Where it ships: the PI's ship-to address (else the customer's) and who to call, from Zoho Books. */
+export async function shipTo(id: string): Promise<{ from: "pi" | "customer"; lines: string[]; people: { name: string; phone: string; email: string }[] }> {
+  const { booksApi } = await import("./quotations");
+  const d = await one(id);
+  if (!d.customerId) throw new Error("Pick the customer first.");
+  type Addr = { attention?: string; address?: string; street2?: string; city?: string; state?: string; zip?: string; country?: string; phone?: string };
+  type Person = { first_name?: string; last_name?: string; phone?: string; mobile?: string; email?: string; is_primary_contact?: boolean };
+  let addr: Addr | undefined, from: "pi" | "customer" = "customer";
+  if (d.pi) {
+    addr = ((await booksApi("GET", `/salesorders/${d.pi.id}`)).salesorder as { shipping_address?: Addr } | undefined)?.shipping_address;
+    if (addr?.address || addr?.city) from = "pi";
+  }
+  const contact = (await booksApi("GET", `/contacts/${d.customerId}`)).contact as { shipping_address?: Addr; billing_address?: Addr; contact_persons?: Person[] } | undefined;
+  if (from === "customer") addr = contact?.shipping_address?.address ? contact.shipping_address : contact?.billing_address;
+  const a = addr ?? {};
+  const lines = [a.attention, a.address, a.street2, [a.city, a.state, a.zip].filter(Boolean).join(", "), a.country, a.phone ? `Phone ${a.phone}` : ""].map((x) => String(x ?? "").trim()).filter(Boolean);
+  const sender = d.source.kind === "mail" ? d.source.from.toLowerCase() : "";
+  const people = (contact?.contact_persons ?? [])
+    .sort((x, y) => Number(y.email?.toLowerCase() === sender) - Number(x.email?.toLowerCase() === sender) || Number(Boolean(y.is_primary_contact)) - Number(Boolean(x.is_primary_contact)))
+    .slice(0, 3).map((p) => ({ name: [p.first_name, p.last_name].filter(Boolean).join(" "), phone: p.mobile || p.phone || "", email: p.email ?? "" }));
+  return { from, lines, people };
+}
+
+export async function hidePo(id: string, hide: boolean, by: string): Promise<void> {
+  await one(id);
+  await (await pos()).updateOne({ _id: id }, hide ? { $set: { hidden: { at: now(), by } } } : { $unset: { hidden: "" } });
+}
+
+/** Read again from its text (after the rules changed): picks and hand-added lines are kept. */
+export async function rereadPo(id: string): Promise<void> {
+  const d = await one(id);
+  await understand(d, d.source.kind === "mail" ? d.source.from : "");
+  const { _id, pdf: _p, ...rest } = d; void _p;
+  await (await pos()).updateOne({ _id }, { $set: rest });
+}

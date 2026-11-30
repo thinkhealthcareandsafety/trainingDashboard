@@ -12,6 +12,7 @@ export const APP_ICONS: Record<AppIcon, React.ReactNode> = {
   sprints: <><rect x="3" y="3.5" width="14" height="13" rx="2" /><path d="M7.7 3.5v13M12.3 3.5v13M4.8 6.5h1.4M9.3 6.5h1.4M9.3 9h1.4M13.8 6.5h1.4" /></>,
   reports: <path d="M4 16V9M8.5 16V5M13 16v-4.5M16.5 16V7.5" />,
   converter: <path d="M5 2.5h7l3 3v12H5zM12 2.5v3h3M7.5 12l2 2 3.5-4" />,
+  logistics: <path d="M2 5.5h9v8H2zM11 8.5h3.5l2.5 2.5v2.5h-6zM5 16a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM14 16a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z" />,
   sheet: <path d="M3 4.5h8v11H3zM3 8h8M3 11.5h8M6.5 4.5v11M13 10h4M15 8l2 2-2 2" />,
   leads: <><circle cx="8" cy="7" r="3" /><path d="M2.5 16.5c.6-3 2.8-4.5 5.5-4.5s4.9 1.5 5.5 4.5M15.5 5v5M13 7.5h5" /></>,
 };
