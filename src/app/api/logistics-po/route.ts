@@ -5,7 +5,7 @@ import { isLogisticsUser } from "@/lib/logistics";
 import { isPoStep } from "@/lib/poIntake";
 import {
   addPoUpload, checkPoMail, createItemForLine, customerSearch, dropQuote, hidePo, isDuePo, itemChoices, mailState, makePi, makeQuote, markStep,
-  pickQuote, poList, poPdf, poText, quotesFor, shipTo, rereadPo, saveLine, savePoPicture, setCustomer, setPoNumber, suggestions,
+  pickQuote, poList, poPdf, poText, orderQuotes, quoteRows, quotesFor, shipTo, startFromQuote, rereadPo, saveLine, savePoPicture, setCustomer, setPoNumber, suggestions,
 } from "@/lib/poIntakeServer";
 
 export const dynamic = "force-dynamic";
@@ -20,6 +20,7 @@ export const maxDuration = 60;
  *  GET ?items=1           — items to pick (name, rate, stock)
  *  GET ?suggest=<words>   — closest items for a line
  *  GET ?customers=<q>     — customers by name
+ *  GET ?openQuotes=1     — the quotations with no order yet (Waiting for PO tab)
  *  GET ?quotes=<id>       — the customer's quotations, best match for this PO first
  *  POST multipart file    — a PO added by hand
  *  POST { action: "sureship", email, password } — Admin saves SureShip's login; { action: "refreshShips" } — read SureShip now
@@ -54,6 +55,8 @@ export async function GET(request: Request) {
       return json(await shipTo(ship));
     }
     if (q.get("items")) return json({ items: await itemChoices() });
+    // The Waiting-for-PO tab: every goods quotation of the year with no order yet (removed orders' quotes count as taken).
+    if (q.get("openQuotes")) return json({ quotes: await quoteRows(await orderQuotes()), canMake: canConvertInvoices(me) });
     const s = q.get("suggest");
     if (s !== null) return json({ suggest: await suggestions(s.slice(0, 300)) });
     const c = q.get("customers");
@@ -81,7 +84,13 @@ export async function POST(request: Request) {
   try {
     if ((request.headers.get("content-type") ?? "").includes("multipart/form-data")) {
       if (!maker) return json({ error: "Only converter users add POs" }, 403);
-      const file = (await request.formData()).get("file");
+      const form = await request.formData();
+      const file = form.get("file");
+      const quoteId = String(form.get("quoteId") ?? "");
+      if (quoteId) {
+        if (!ZID.test(quoteId)) return json({ error: "Unknown quotation" }, 400);
+        return json({ ok: true, id: await startFromQuote(quoteId, file instanceof File ? file : null, me.name) });
+      }
       if (!(file instanceof File)) return json({ error: "Pick a PDF" }, 400);
       return json({ ok: true, id: await addPoUpload(file, me.name) });
     }
@@ -93,6 +102,11 @@ export async function POST(request: Request) {
       if (!isAdmin(me)) return json({ error: "Admin connects SureShip" }, 403);
       await saveSureship(String(b.email ?? ""), String(b.password ?? ""), me.name);
       return json({ ok: true });
+    }
+    if (action === "fromQuote") {
+      if (!maker) return json({ error: "Only converter users start orders" }, 403);
+      if (!ZID.test(String(b.estimateId ?? ""))) return json({ error: "Unknown quotation" }, 400);
+      return json({ ok: true, id: await startFromQuote(String(b.estimateId), null, me.name) });
     }
     const id = String(b.id ?? "");
     if (!ID.test(id)) return json({ error: "Unknown PO" }, 400);

@@ -1,47 +1,33 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { PoLineView, PoView } from "@/lib/poIntakeServer";
-import type { QuoteHit, ShipLite } from "@/lib/poIntake";
-import { AFTER_STEPS, PO_STEPS, orderShipState, shipState, stockNote, stockState, waitTone, waitingDays, type PoStep } from "@/lib/poIntake";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { OpenQuote, PoLineView, PoView } from "@/lib/poIntakeServer";
+import type { QuoteHit } from "@/lib/poIntake";
+import { PO_STEPS, stockState } from "@/lib/poIntake";
 import { zohoUrl } from "@/lib/zohoLinks";
 import { useSession } from "@/lib/session";
 import { isAdmin } from "@/lib/roles";
-import { Skeleton } from "./ui";
 
 /*
- * Logistics Follow-ups (owner, 30 Nov). Every purchase order that came to po@thinkhealth.in (or was added by hand),
- * grouped by customer like the Invoice Converter. Each PO: its items (read off the PDF, matched to our items, with stock),
- * then either the customer's quotation it answers (case 1) or a quotation made from it (case 2), then the PI with the
- * PO number and PDF on it, then the story until delivery: Check stock → Start packing → Create label → Confirm address →
- * Call shipment company → Shipment sent → Shipment updates → Thank you / feedback.
+ * Logistics Follow-ups: the parts the views share (OrdersView, OrderPane, WaitingForPo). The item table, quote / PI panel,
+ * ship-to address, customer picker, po@ and SureShip connections, and a quotation still waiting for its PO.
  */
 
-type Sure = { connected: boolean; at?: string; error?: string; url: string; canConnect: boolean };
-type Data = { pos: PoView[]; mail: { connected: boolean; at?: string; error?: string }; sureship: Sure; canMake: boolean };
-/** Where an order stands on the page: our step, then SureShip's say (needs attention / delivered / on its way). */
-type Stage = PoStep | "sureship" | "attention" | "delivered";
-function stageOf(p: PoView): Stage {
-  const o = orderShipState(p.ships);
-  if (o?.state === "attention") return "attention";
-  if (o?.state === "done") return "delivered";
-  if (o || p.step === "done") return "sureship";
-  return p.step;
-}
-type Item = { id: string; name: string; rate: number | null; onHand: number | null; service: boolean; gst: number | null };
-const API = "/api/logistics-po";
-const inr = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
-const day = (s?: string) => (s ? new Date(s.length === 10 ? `${s}T00:00:00` : s).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "");
-const when = (s: string) => new Date(s).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
-const MAILBOX = "po@thinkhealth.in";
+export type Sure = { connected: boolean; at?: string; error?: string; url: string; canConnect: boolean };
+export type Item = { id: string; name: string; rate: number | null; onHand: number | null; service: boolean; gst: number | null };
+export const API = "/api/logistics-po";
+export const inr = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
+export const day = (s?: string) => (s ? new Date(s.length === 10 ? `${s}T00:00:00` : s).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "");
+export const when = (s: string) => new Date(s).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+export const MAILBOX = "po@thinkhealth.in";
 
-async function post(body: Record<string, unknown>): Promise<Record<string, unknown> & { error?: string }> {
+export async function post(body: Record<string, unknown>): Promise<Record<string, unknown> & { error?: string }> {
   const r = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
   if (!r) return { error: "No connection. Try again." };
   return r.json().catch(() => ({ error: "Something went wrong" }));
 }
 
-function Spinner({ size = 14 }: { size?: number }) {
+export function Spinner({ size = 14 }: { size?: number }) {
   return (
     <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0 animate-spin" aria-hidden>
       <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeOpacity="0.25" strokeWidth="3" />
@@ -49,224 +35,111 @@ function Spinner({ size = 14 }: { size?: number }) {
     </svg>
   );
 }
-const Busy = ({ text }: { text: string }) => <span className="inline-flex items-center gap-1.5"><Spinner />{text}</span>;
-const btn = "press inline-flex h-9 items-center justify-center gap-1.5 rounded-full px-4 text-[13px] font-semibold disabled:opacity-60";
-const mainBtn = `${btn} bg-brand text-brand-ink hover:brightness-110`;
-const softBtn = `${btn} bg-surface text-ink shadow-card hover:bg-surface-2`;
-const field = "h-9 rounded-lg border border-line bg-surface px-3 text-[13.5px] text-ink placeholder:text-muted focus:border-brand focus:outline-none focus:ring-4 focus:ring-brand/15";
+export const Busy = ({ text }: { text: string }) => <span className="inline-flex items-center gap-1.5"><Spinner />{text}</span>;
+export const btn = "press inline-flex h-9 items-center justify-center gap-1.5 rounded-full px-4 text-[13px] font-semibold disabled:opacity-60";
+export const mainBtn = `${btn} bg-brand text-brand-ink hover:brightness-110`;
+export const softBtn = `${btn} bg-surface text-ink shadow-card hover:bg-surface-2`;
+export const field = "h-9 rounded-lg border border-line bg-surface px-3 text-[13.5px] text-ink placeholder:text-muted focus:border-brand focus:outline-none focus:ring-4 focus:ring-brand/15";
 
-export function LogisticsFollowUps({ tabs }: { tabs?: React.ReactNode } = {}) {
-  const [data, setData] = useState<Data | null>(null);
-  const [error, setError] = useState("");
-  const [q, setQ] = useState("");
-  const [stepFilter, setStepFilter] = useState<Stage | "">("");
-  const [hidden, setHidden] = useState(false);
-  const [checking, setChecking] = useState(false);
-  const [note, setNote] = useState("");
-  const [items, setItems] = useState<Item[] | null>(null);
-  const onPage = useRef(true);
-  useEffect(() => () => { onPage.current = false; }, []);
+/* ---------------- A quotation with no order yet ---------------- */
 
-  const load = useCallback(async (look = true) => {
-    const r = await fetch(`${API}?${hidden ? "hidden=1&" : ""}${look ? "" : "look=0"}`, { cache: "no-store" }).catch(() => null);
-    const j = (await r?.json().catch(() => null)) as (Data & { error?: string }) | null;
-    if (!r?.ok || !j || j.error) { setError(j?.error ?? "Couldn't load the POs."); return; }
-    setError("");
-    setData(j);
-  }, [hidden]);
-  useEffect(() => { void load(); }, [load]);
-  const needItems = useCallback(async () => {
-    if (items) return items;
-    const j = (await (await fetch(`${API}?items=1`, { cache: "no-store" })).json().catch(() => ({}))) as { items?: Item[] };
-    setItems(j.items ?? []);
-    return j.items ?? [];
-  }, [items]);
+export type QuoteStage = "q_wait" | "q_lost" | "q_invoiced";
+export const quoteStage = (q: OpenQuote): QuoteStage => (/declined|expired/.test(q.status) ? "q_lost" : /invoiced/.test(q.status) ? "q_invoiced" : "q_wait");
 
-  // Scans: their first page is read here, in this browser, one at a time (the PO is then read again on the server).
-  const read = useRef(new Set<string>());
-  useEffect(() => {
-    const due = (data?.pos ?? []).filter((p) => p.look === "due" && p.hasPdf && !read.current.has(p._id));
-    if (!due.length) return;
-    let stop = false;
-    void (async () => {
-      const { readFirstPage, readPicture, stopReading } = await import("@/lib/pageRead");
-      for (const p of due) {
-        if (stop || !onPage.current) break;
-        read.current.add(p._id);
-        setNote(`Reading the scanned PO ${p.fileName}… keep this page open.`);
-        try {
-          const r = await fetch(`${API}?pdf=${p._id}`);
-          const type = r.headers.get("content-type") ?? "";
-          const blob = await r.blob();
-          const text = await (type.startsWith("image/") ? readPicture(blob) : readFirstPage(new Uint8Array(await blob.arrayBuffer()))).catch(() => null);
-          await post({ action: "picture", id: p._id, text });
-        } catch { /* tried again next time the page opens */ }
-      }
-      stopReading();
-      setNote("");
-      if (!stop && onPage.current) await load(false);
-    })();
-    return () => { stop = true; };
-  }, [data, load]);
-
-  const checkNow = async () => {
-    setChecking(true); setNote("");
-    const j = await post({ action: "checkMail" });
-    setChecking(false);
-    if (j.error) { setError(String(j.error)); return; }
-    setNote(j.looked === false ? `${MAILBOX} isn't connected yet.` : Number(j.added) ? `${j.added} new PO${Number(j.added) === 1 ? "" : "s"} from ${MAILBOX}.` : `Nothing new in ${MAILBOX}.`);
-    await load(false);
-  };
-  const fileRef = useRef<HTMLInputElement>(null);
-  const [uploading, setUploading] = useState(false);
-  const upload = async (f: File) => {
-    setUploading(true);
-    const fd = new FormData(); fd.set("file", f);
-    const r = await fetch(API, { method: "POST", body: fd }).catch(() => null);
-    const j = (await r?.json().catch(() => null)) as { error?: string } | null;
-    setUploading(false);
-    if (!r?.ok || j?.error) { setError(j?.error ?? "Couldn't add the PO."); return; }
-    await load(false);
-  };
-
-  const s = q.trim().toLowerCase();
-  const shown = useMemo(() => (data?.pos ?? []).filter((p) => (!stepFilter || stageOf(p) === stepFilter)
-    && (!s || [p.customerName, p.poNumber, p.fileName, p.quote?.number, p.pi?.number, p.source.kind === "mail" ? `${p.source.from} ${p.source.subject}` : "", ...p.lines.map((l) => `${l.text} ${l.itemName ?? ""}`)].join(" ").toLowerCase().includes(s))), [data, stepFilter, s]);
-  const groups = useMemo(() => {
-    const m = new Map<string, { key: string; name: string; pos: PoView[] }>();
-    for (const p of shown) {
-      const key = p.customerId ?? "?";
-      if (!m.has(key)) m.set(key, { key, name: p.customerName ?? "Customer not known yet", pos: [] });
-      m.get(key)!.pos.push(p);
-    }
-    return [...m.values()].sort((a, b) => (a.key === "?" ? -1 : b.key === "?" ? 1 : b.pos[0].createdAt.localeCompare(a.pos[0].createdAt)));
-  }, [shown]);
-  const counts = useMemo(() => {
-    const c = new Map<string, number>();
-    for (const p of data?.pos ?? []) { const st = stageOf(p); c.set(st, (c.get(st) ?? 0) + 1); }
-    return c;
-  }, [data]);
-
-  // The PO open on the right (lg) / full screen (phone). Remembered while the page is open.
-  const [openId, setOpenId] = useState<string | null>(null);
-  const [wide, setWide] = useState(true);
-  useEffect(() => {
-    const m = window.matchMedia("(min-width: 1024px)");
-    const on = () => setWide(m.matches);
-    on(); m.addEventListener("change", on);
-    return () => m.removeEventListener("change", on);
-  }, []);
-  const flat = useMemo(() => groups.flatMap((g) => g.pos), [groups]);
-  const current = flat.find((p) => p._id === openId) ?? (wide ? flat[0] : undefined);
-  // The two panes fill the screen below the toolbar; each scrolls by itself.
-  const paneRef = useRef<HTMLDivElement>(null);
-  const [paneH, setPaneH] = useState<number | null>(null);
-  useEffect(() => {
-    if (!wide) { setPaneH(null); return; }
-    const fit = () => { const el = paneRef.current; if (el) setPaneH(Math.max(420, Math.round(window.innerHeight - el.getBoundingClientRect().top - 16))); };
-    fit();
-    window.addEventListener("resize", fit);
-    const t = setTimeout(fit, 300);
-    return () => { window.removeEventListener("resize", fit); clearTimeout(t); };
-  }, [wide, data, error, note]);
-
-  const ago = (iso?: string) => { if (!iso) return ""; const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000)); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
-  const chips = data ? ([["", "All", data.pos.length], ...PO_STEPS.filter((x) => x.key !== "received" || counts.get("received")).map((x) => [x.key, x.label, counts.get(x.key) ?? 0]), ["sureship", AFTER_STEPS, counts.get("sureship") ?? 0], ["attention", "Needs attention", counts.get("attention") ?? 0], ["delivered", "Delivered", counts.get("delivered") ?? 0]] as [string, string, number][]) : [];
-
-  return (
-    <div className="space-y-3">
-      {/* One row: tabs, search, Add a PO; on the right where the POs and shipments come from. */}
-      <div className="flex flex-wrap items-center gap-2">
-        {tabs}
-        <input className="h-10 w-full min-w-0 rounded-full border border-line bg-surface px-4 text-[13.5px] text-ink placeholder:text-muted focus:border-brand focus:outline-none focus:ring-4 focus:ring-brand/15 sm:w-64" placeholder="Search customer, PO or item" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />
-        {data?.canMake && <>
-          <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading} className="press h-10 shrink-0 rounded-full bg-surface px-4 text-[13px] font-semibold text-ink shadow-card hover:bg-surface-2 disabled:opacity-60" title="A PO that came another way (WhatsApp, hand delivery): PDF or photo">{uploading ? <Busy text="Reading…" /> : "+ Add a PO"}</button>
-          <input ref={fileRef} type="file" accept="application/pdf,.pdf,image/jpeg,image/png,.jpg,.jpeg,.png" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void upload(f); }} />
-        </>}
-        <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted">
-          {data?.mail.connected && (
-            <span className="inline-flex items-center gap-1" title={`New POs are read from ${MAILBOX}`}>
-              <span className="size-1.5 rounded-full bg-low" aria-hidden />po@ · {ago(data.mail.at) || "not yet"}
-              <button type="button" onClick={() => void checkNow()} disabled={checking} className="press rounded-full px-1.5 py-0.5 font-semibold text-brand hover:bg-brand-soft" title={`Look for new POs in ${MAILBOX} now`}>{checking ? <Spinner size={11} /> : "Check"}</button>
-            </span>
-          )}
-          {data && <SureshipBar s={data.sureship} onDone={() => load(false)} />}
-          <button type="button" aria-pressed={hidden} onClick={() => setHidden(!hidden)} className={`press rounded-full px-1.5 py-0.5 ${hidden ? "font-semibold text-brand" : "hover:text-ink"}`}>{hidden ? "Hide removed" : "Removed"}</button>
-        </div>
-      </div>
-      {note && <p className="text-[12.5px] text-muted" role="status">{note}</p>}
-      {data && !data.mail.connected && <ConnectMailbox onDone={() => void load()} />}
-      {data?.mail.error && <p className="rounded-xl bg-medium-bg px-4 py-2.5 text-[13px] text-ink-2">{MAILBOX}: {data.mail.error}</p>}
-      {error && <p className="rounded-xl bg-high-bg px-4 py-2.5 text-[13px] text-high">{error}</p>}
-      {data && data.pos.length > 0 && (!current || wide) && (
-        <div className="no-scrollbar -mx-1 flex gap-1.5 overflow-x-auto px-1" role="group" aria-label="Show POs at">
-          {chips.map(([k, label, n]) => (
-            <button key={k} type="button" aria-pressed={stepFilter === k} onClick={() => setStepFilter(k as Stage | "")} className={`num h-8 shrink-0 whitespace-nowrap rounded-full px-3 text-[12px] font-semibold ${stepFilter === k ? "bg-brand-soft text-brand ring-1 ring-brand/40" : k === "attention" && n > 0 ? "bg-high-bg text-high" : "bg-surface text-ink-2 shadow-card hover:bg-surface-2"} ${n === 0 && stepFilter !== k ? "hidden sm:inline-flex sm:items-center sm:opacity-45" : ""}`}>{label} · {n}</button>
-          ))}
-        </div>
-      )}
-      {!data ? <Skeleton className="h-[420px]" /> : flat.length === 0 ? (
-        <p className="card p-6 text-[14px] text-muted">{s || stepFilter ? "Nothing matches." : data.mail.connected ? `No POs yet. New PDFs sent to ${MAILBOX} show here.` : `No POs yet. Once ${MAILBOX} is connected, PDFs sent there show here; or add one with "Add a PO".`}</p>
-      ) : (
-        <div ref={paneRef} className="lg:grid lg:grid-cols-[minmax(260px,320px)_minmax(0,1fr)] lg:gap-4" style={paneH ? { height: paneH } : undefined}>
-          {(wide || !current) && (
-            <nav className="card no-scrollbar overflow-y-auto lg:h-full" aria-label="POs">
-              {groups.map((g) => (
-                <div key={g.key}>
-                  <p className="sticky top-0 z-10 truncate border-b border-line/70 bg-surface/95 px-4 py-2 text-[11.5px] font-semibold uppercase tracking-wide text-muted backdrop-blur" title={g.name}>{g.name}</p>
-                  <ul>
-                    {g.pos.map((p) => <PoRow key={p._id} po={p} on={current?._id === p._id} onOpen={() => setOpenId(p._id)} />)}
-                  </ul>
-                </div>
-              ))}
-            </nav>
-          )}
-          {current && (
-            <section className="card no-scrollbar overflow-y-auto lg:h-full" aria-label="The PO">
-              {!wide && <button type="button" onClick={() => setOpenId(null)} className="press m-3 mb-0 inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold text-brand hover:bg-brand-soft">← All POs</button>}
-              <PoCard key={current._id} po={current} canMake={data.canMake} needItems={needItems} items={items} onChange={() => load(false)} />
-            </section>
-          )}
-        </div>
-      )}
-    </div>
-  );
+export const daysSince = (ymd: string) => Math.max(0, Math.floor((Date.now() - Date.parse(`${ymd}T00:00:00`)) / 86_400_000));
+export function quotePill(q: OpenQuote): { label: string; cls: string } {
+  const st = quoteStage(q);
+  if (st === "q_lost") return { label: q.status === "expired" ? "Expired" : "Declined", cls: "bg-surface-2 text-muted" };
+  if (st === "q_invoiced") return { label: "Invoiced, no PI", cls: "bg-low-bg text-low" };
+  const d = daysSince(q.date);
+  const label = `${q.status === "accepted" ? "Accepted · " : q.status === "draft" ? "Draft · " : ""}Waiting for PO${d >= 7 ? ` · ${d} d` : ""}`;
+  return { label, cls: d >= 15 ? "bg-high-bg text-high" : d >= 7 ? "bg-medium-bg text-ink-2" : "bg-info-bg text-info" };
 }
 
-/** Where an order stands, in a few words and a colour (the list's rows). */
-function stagePill(p: PoView): { label: string; cls: string } {
-  const st = stageOf(p);
-  if (st === "attention") return { label: `Needs attention: ${orderShipState(p.ships)?.why ?? ""}`, cls: "bg-high-bg text-high" };
-  if (st === "delivered") return { label: "Delivered", cls: "bg-low-bg text-low" };
-  if (st === "sureship") return { label: "With SureShip", cls: "bg-info-bg text-info" };
-  const tone = waitTone(waitingDays(p.steps));
-  const label = PO_STEPS.find((x) => x.key === st)?.label ?? st;
-  return { label: `${label}${tone ? ` · ${waitingDays(p.steps)} d` : ""}`, cls: tone === "red" ? "bg-high-bg text-high" : tone === "amber" ? "bg-medium-bg text-ink-2" : "bg-surface-2 text-ink-2" };
-}
-
-function PoRow({ po, on, onOpen }: { po: PoView; on: boolean; onOpen: () => void }) {
-  const pill = stagePill(po);
-  const total = po.lines.reduce((t, l) => t + (l.qty ?? 0) * (l.rate ?? l.unitRate ?? 0), 0);
+export function QuoteRowItem({ q, on, onOpen }: { q: OpenQuote; on: boolean; onOpen: () => void }) {
+  const pill = quotePill(q);
   return (
     <li>
       <button type="button" onClick={onOpen} aria-current={on ? "true" : undefined} className={`block w-full border-b border-line/50 px-4 py-2.5 text-left ${on ? "bg-brand-soft" : "hover:bg-surface-2/70"}`}>
         <span className="flex items-baseline gap-2">
-          <span className={`num min-w-0 flex-1 truncate text-[13.5px] font-semibold ${on ? "text-brand" : "text-ink"}`}>{po.poNumber ? `PO ${po.poNumber}` : po.fileName}</span>
-          <span className="num shrink-0 text-[11.5px] text-muted">{day(po.poDate ?? po.createdAt.slice(0, 10))}</span>
+          <span className={`num min-w-0 flex-1 truncate text-[13.5px] font-semibold ${on ? "text-brand" : "text-ink"}`}>{q.number}</span>
+          <span className="num shrink-0 text-[11.5px] text-muted">{day(q.date)}</span>
         </span>
         <span className="mt-1 flex items-center gap-2">
           <span className={`min-w-0 truncate rounded-full px-2 py-0.5 text-[11.5px] font-semibold ${pill.cls}`}>{pill.label}</span>
-          <span className="num shrink-0 text-[11.5px] text-muted">{po.lines.length} item{po.lines.length === 1 ? "" : "s"}{total > 0 ? ` · ${inr(total)}` : ""}</span>
-          {po.pi ? <span className="num shrink-0 text-[11.5px] font-medium text-low">PI</span> : po.quote ? <span className="num shrink-0 text-[11.5px] font-medium text-info">Quote</span> : null}
+          <span className="num shrink-0 text-[11.5px] text-muted">{q.items.length ? `${q.items.length} item${q.items.length === 1 ? "" : "s"} · ` : ""}{inr(q.total)}</span>
         </span>
       </button>
     </li>
   );
 }
 
+/** The quotation, and — when the PO comes — the button that starts its order (with the PO file, or none for a verbal order). */
+export function QuoteDetail({ q, canMake, onStarted }: { q: OpenQuote; canMake: boolean; onStarted: (id: string) => Promise<void> }) {
+  const [busy, setBusy] = useState(""), [err, setErr] = useState("");
+  const fileRef = useRef<HTMLInputElement>(null);
+  const pill = quotePill(q);
+  const withFile = async (f: File) => {
+    setBusy("file"); setErr("");
+    const fd = new FormData(); fd.set("quoteId", q.id); fd.set("file", f);
+    const r = await fetch(API, { method: "POST", body: fd }).catch(() => null);
+    const j = (await r?.json().catch(() => null)) as { id?: string; error?: string } | null;
+    setBusy("");
+    if (!r?.ok || !j?.id) { setErr(j?.error ?? "Couldn't start the order."); return; }
+    await onStarted(j.id);
+  };
+  const verbal = async () => {
+    setBusy("verbal"); setErr("");
+    const j = await post({ action: "fromQuote", estimateId: q.id });
+    setBusy("");
+    if (j.error || !j.id) { setErr(String(j.error ?? "Couldn't start the order.")); return; }
+    await onStarted(String(j.id));
+  };
+  return (
+    <article className="space-y-4 px-5 py-5 sm:px-6">
+      <h2 className="text-[18px] font-semibold leading-snug text-ink">{q.customerName || "Customer not known"}</h2>
+      <div className="flex flex-wrap items-center gap-2 text-[13.5px]">
+        <span className="text-[12.5px] font-medium text-muted">Quotation</span>
+        <a href={zohoUrl("estimate", q.id)} target="_blank" rel="noreferrer" className="num font-semibold text-brand hover:underline">{q.number}</a>
+        <span className="num text-[12.5px] text-muted">{day(q.date)} · {inr(q.total)} · {q.status}{q.salesperson ? ` · ${q.salesperson}` : ""}</span>
+        <span className={`rounded-full px-2.5 py-0.5 text-[12px] font-semibold ${pill.cls}`}>{pill.label}</span>
+      </div>
+      <ol className="flex flex-wrap items-center gap-y-1.5 text-[12.5px] font-medium" aria-label="Where this quotation is">
+        {["Quotation sent", "PO received", "PI", ...PO_STEPS.slice(1).map((x) => x.label), "SureShip"].map((label, n) => (
+          <li key={label} className="flex items-center">
+            {n > 0 && <span className="h-px w-3 bg-line" aria-hidden />}
+            <span className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full px-3 ${n === 0 ? "bg-low-bg text-low" : n === 1 ? "bg-brand text-brand-ink" : "bg-surface-2 text-muted"}`}>{n === 0 ? "✓ " : ""}{label}</span>
+          </li>
+        ))}
+      </ol>
+      <div className="border-t border-line/70" aria-hidden />
+      <div className="space-y-1.5">
+        <p className="text-[12.5px] font-medium text-muted">Items{q.items.length ? ` · ${q.items.length}` : ""}</p>
+        {q.items.length ? (
+          <ul className="space-y-0.5 text-[13.5px] text-ink">{q.items.map((i, n) => <li key={n}>{i.name}{i.qty ? <span className="num text-muted"> × {i.qty}</span> : null}</li>)}</ul>
+        ) : <p className="text-[13px] text-muted">The items show once Zoho Analytics catches up (up to 6 hours). Open the quote in Zoho to see them now.</p>}
+      </div>
+      {canMake && quoteStage(q) !== "q_invoiced" && (
+        <>
+          <div className="border-t border-line/70" aria-hidden />
+          <div className="space-y-2">
+            <p className="text-[13.5px] text-ink-2">PO came for this quote? Start its order: then the PI, packing and shipping follow here.</p>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => fileRef.current?.click()} disabled={!!busy} className={mainBtn}>{busy === "file" ? <Busy text="Reading the PO…" /> : "PO received · add its file"}</button>
+              <input ref={fileRef} type="file" accept="application/pdf,.pdf,image/jpeg,image/png,.jpg,.jpeg,.png" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void withFile(f); }} />
+              <button type="button" onClick={() => void verbal()} disabled={!!busy} className={softBtn}>{busy === "verbal" ? <Busy text="Starting…" /> : "PO received · verbal / no file"}</button>
+            </div>
+          </div>
+        </>
+      )}
+      {err && <p className="rounded-xl bg-high-bg px-4 py-2.5 text-[13px] text-high">{err}</p>}
+    </article>
+  );
+}
+
 /* ---------------- po@ not connected ---------------- */
 
-function ConnectMailbox({ onDone }: { onDone: () => void }) {
+export function ConnectMailbox({ onDone }: { onDone: () => void }) {
   const { member } = useSession();
   const admin = member ? isAdmin(member) : false;
   const [open, setOpen] = useState(false);
@@ -308,139 +181,11 @@ function ConnectMailbox({ onDone }: { onDone: () => void }) {
 
 /* ---------------- A customer and their POs ---------------- */
 
-type Shared = { canMake: boolean; needItems: () => Promise<Item[]>; items: Item[] | null; onChange: () => Promise<void> | void };
-
-/* ---------------- One PO ---------------- */
-
-function PoCard({ po, canMake, needItems, items, onChange }: { po: PoView } & Shared) {
-  const [err, setErr] = useState("");
-  const [busy, setBusy] = useState("");
-  const act = async (what: string, body: Record<string, unknown>) => {
-    setBusy(what); setErr("");
-    const j = await post({ id: po._id, ...body });
-    setBusy("");
-    if (j.error) { setErr(String(j.error)); return null; }
-    await onChange();
-    return j;
-  };
-  const [poNo, setPoNo] = useState(po.poNumber);
-  useEffect(() => setPoNo(po.poNumber), [po.poNumber]);
-  const src = po.source;
-  return (
-    <article className="space-y-4 px-5 py-5 sm:px-6">
-      <CustomerRow po={po} canMake={canMake} onPick={(customerId) => act("customer", { action: "customer", customerId })} />
-
-      <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[12.5px] font-medium text-muted">PO</span>
-            {canMake ? (
-              <input value={poNo} onChange={(e) => setPoNo(e.target.value)} onBlur={() => { if (poNo.trim() !== po.poNumber) void act("po", { action: "poNumber", value: poNo }); }} placeholder="PO number" aria-label="PO number"
-                className="num h-8 w-[220px] max-w-full rounded-lg border border-transparent bg-transparent px-2 text-[15px] font-semibold text-ink hover:border-line focus:border-brand focus:bg-surface focus:outline-none" />
-            ) : <span className="num text-[15px] font-semibold text-ink">{po.poNumber || "No number read"}</span>}
-            {po.poDate && <span className="num text-[13px] text-muted">dated {day(po.poDate)}</span>}
-            {po.look === "due" && <span className="rounded-full bg-info-bg px-2.5 py-0.5 text-[12px] font-semibold text-info">Scan, reading…</span>}
-            {po.hidden && <span className="rounded-full bg-surface-2 px-2.5 py-0.5 text-[12px] font-semibold text-muted">Removed</span>}
-          </div>
-          <p className="mt-0.5 text-[12.5px] text-muted">
-            <a href={po.hasPdf ? `${API}?pdf=${po._id}` : `${API}?text=${po._id}`} target="_blank" rel="noreferrer" className="font-medium text-brand hover:underline">{po.fileName}</a>
-            {src.kind === "mail" ? <> · from {src.from} · {when(src.at)}{src.subject ? <> · “{src.subject.slice(0, 80)}”</> : null}</> : <> · added by {src.by} · {when(po.createdAt)}</>}
-          </p>
-        </div>
-        {canMake && (
-          <div className="flex shrink-0 gap-1.5">
-            <button type="button" onClick={() => void act("reread", { action: "reread" })} disabled={!!busy} className="press h-8 rounded-full px-3 text-[12.5px] font-medium text-muted hover:bg-surface-2 hover:text-ink" title="Read the items off the PDF again (your picks stay)">{busy === "reread" ? <Busy text="Reading…" /> : "Read again"}</button>
-            <button type="button" onClick={() => { if (po.hidden || confirm("Remove this PO from the list? (Show removed brings it back.)")) void act("hide", { action: "hide", hide: !po.hidden }); }} disabled={!!busy} className="press h-8 rounded-full px-3 text-[12.5px] font-medium text-muted hover:bg-high-bg hover:text-high">{po.hidden ? "Bring back" : "Remove"}</button>
-          </div>
-        )}
-      </div>
-
-      <Story po={po} busy={busy} onStep={(step, undo, note) => void act(`step:${step}`, { action: "step", step, undo, note })} />
-
-      {po.step === "address" && po.customerId && <ShipTo po={po} />}
-
-      {po.ships.length > 0 && <Shipments ships={po.ships} />}
-
-      <div className="border-t border-line/70" aria-hidden />
-
-      <Lines po={po} canMake={canMake} needItems={needItems} items={items} act={act} busy={busy} />
-
-      <div className="border-t border-line/70" aria-hidden />
-
-      <QuoteAndPi po={po} canMake={canMake} act={act} busy={busy} />
-
-      {err && <p className="rounded-xl bg-high-bg px-4 py-2.5 text-[13px] text-high">{err}</p>}
-    </article>
-  );
-}
-
-/* ---------------- The story ---------------- */
-
-function Story({ po, busy, onStep }: { po: PoView; busy: string; onStep: (s: PoStep, undo: boolean, note?: string) => void }) {
-  const doneKeys = PO_STEPS.filter((s) => po.steps[s.key]).map((s) => s.key);
-  const last = doneKeys[doneKeys.length - 1];
-  const [noting, setNoting] = useState<PoStep | null>(null);
-  const [note, setNote] = useState("");
-  const wait = waitingDays(po.steps);
-  const tone = po.step === "done" ? "" : waitTone(wait);
-  const open = (k: PoStep) => { setNoting(k); setNote(k === "stock" ? stockNote(po.lines) : ""); };
-  const notes = PO_STEPS.filter((s) => po.steps[s.key]?.note);
-  return (
-    <div className="space-y-2">
-      <ol className="flex flex-wrap items-center gap-y-1.5" aria-label="Where this PO is">
-        {PO_STEPS.map((s, n) => {
-          const mark = po.steps[s.key];
-          const current = po.step === s.key;
-          return (
-            <li key={s.key} className="flex shrink-0 items-center gap-1">
-              {n > 0 && <span className={`h-px w-3 ${mark ? "bg-low" : "bg-line"}`} aria-hidden />}
-              {current ? (
-                <button type="button" onClick={() => open(s.key)} disabled={!!busy} aria-expanded={noting === s.key}
-                  className={`press inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[12.5px] font-semibold text-brand-ink hover:brightness-110 disabled:opacity-60 ${tone === "red" ? "bg-high" : tone === "amber" ? "bg-medium" : "bg-brand"}`}
-                  title={tone ? `Waiting ${wait} days on this step` : "Mark this step done"}>
-                  {busy === `step:${s.key}` ? <Spinner size={12} /> : <span className="size-1.5 rounded-full bg-brand-ink" aria-hidden />}{s.label} · done?{tone ? ` · ${wait} days` : ""}
-                </button>
-              ) : (
-                <span className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[12.5px] font-medium ${mark ? "bg-low-bg text-low" : "bg-surface-2 text-muted"}`} title={mark ? `${mark.by} · ${when(mark.at)}${mark.note ? ` · ${mark.note}` : ""}` : undefined}>
-                  {mark && <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M3 8.6 6.4 12 13 4.6" /></svg>}
-                  {s.label}
-                  {mark && s.key === last && s.key !== "received" && <button type="button" onClick={() => onStep(s.key, true)} disabled={!!busy} className="ml-0.5 rounded-full px-1 text-[11.5px] font-semibold underline-offset-2 hover:underline" title="Undo this step">undo</button>}
-                </span>
-              )}
-            </li>
-          );
-        })}
-        <li className="flex shrink-0 items-center gap-1">
-          <span className={`h-px w-3 ${po.step === "done" || po.ships.length ? "bg-low" : "bg-line"}`} aria-hidden />
-          {(() => {
-            const o = orderShipState(po.ships);
-            const cls = o?.state === "done" ? "bg-low-bg text-low" : o?.state === "attention" ? "bg-high-bg text-high" : o ? "bg-info-bg text-info" : po.step === "done" ? "bg-info-bg text-info" : "bg-surface-2 text-muted";
-            return <span className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[12.5px] font-semibold ${cls}`} title="Shipment sent, updates to the customer and thank you / feedback happen in SureShip">
-              SureShip · {o ? (o.state === "done" ? "Delivered" : o.state === "attention" ? `Needs attention: ${o.why}` : `On its way (${o.why})`) : "shipment, updates, thank you"}
-            </span>;
-          })()}
-        </li>
-      </ol>
-      {noting && po.step === noting && (
-        <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); onStep(noting, false, note); setNoting(null); }}>
-          <input autoFocus className={`${field} min-w-0 flex-1 sm:max-w-xl`} value={note} onChange={(e) => setNote(e.target.value)} maxLength={300}
-            placeholder={noting === "packing" ? "Note (optional): boxes, weight…" : noting === "courier" ? "Note (optional): which courier, pickup time…" : "Note (optional)"} onKeyDown={(e) => { if (e.key === "Escape") setNoting(null); }} />
-          <button type="submit" className={mainBtn}>Done: {PO_STEPS.find((x) => x.key === noting)?.label}</button>
-          <button type="button" onClick={() => setNoting(null)} className={softBtn}>Cancel</button>
-        </form>
-      )}
-      {notes.length > 0 && (
-        <ul className="space-y-0.5 text-[12.5px] text-muted">
-          {notes.map((s) => <li key={s.key}><span className="font-medium text-ink-2">{s.label}:</span> {po.steps[s.key]!.note} <span className="text-faint">· {po.steps[s.key]!.by}</span></li>)}
-        </ul>
-      )}
-    </div>
-  );
-}
+export type Shared = { canMake: boolean; needItems: () => Promise<Item[]>; items: Item[] | null; onChange: () => Promise<void> | void };
 
 /* ---------------- Where it ships (Confirm address) ---------------- */
 
-function ShipTo({ po }: { po: PoView }) {
+export function ShipTo({ po }: { po: PoView }) {
   const [d, setD] = useState<{ from: "pi" | "customer"; lines: string[]; people: { name: string; phone: string; email: string }[] } | null>(null);
   const [err, setErr] = useState("");
   useEffect(() => {
@@ -466,7 +211,7 @@ function ShipTo({ po }: { po: PoView }) {
 
 /* ---------------- Customer ---------------- */
 
-function CustomerRow({ po, canMake, onPick }: { po: PoView; canMake: boolean; onPick: (id: string) => Promise<unknown> }) {
+export function CustomerRow({ po, canMake, onPick }: { po: PoView; canMake: boolean; onPick: (id: string) => Promise<unknown> }) {
   const [editing, setEditing] = useState(false);
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<{ id: string; name: string }[]>([]);
@@ -476,7 +221,7 @@ function CustomerRow({ po, canMake, onPick }: { po: PoView; canMake: boolean; on
     return () => clearTimeout(t);
   }, [q]);
   const locked = Boolean(po.quote || po.pi);
-  const how = po.customerHow === "email" ? "from the sender's email" : po.customerHow === "domain" ? "from the sender's company email" : po.customerHow === "name" ? "from the name on the PO — check it" : po.customerHow === "picked" ? "picked" : "";
+  const how = po.customerHow === "email" ? "from the sender's email" : po.customerHow === "domain" ? "from the sender's company email" : po.customerHow === "name" ? "from the name on the PO — check it" : po.customerHow === "picked" ? (po.source.kind === "zoho" ? "" : "picked") : "";
   return (
     <div className="flex flex-wrap items-center gap-2 text-[13.5px]">
       {!editing ? <>
@@ -500,7 +245,7 @@ function CustomerRow({ po, canMake, onPick }: { po: PoView; canMake: boolean; on
 
 /* ---------------- Items ---------------- */
 
-type Act = (what: string, body: Record<string, unknown>) => Promise<Record<string, unknown> | null>;
+export type Act = (what: string, body: Record<string, unknown>) => Promise<Record<string, unknown> | null>;
 
 function StockBadge({ l }: { l: PoLineView }) {
   if (!l.itemId) return <span className="rounded-full bg-medium-bg px-2.5 py-0.5 text-[12px] font-semibold text-ink-2">New item?</span>;
@@ -512,27 +257,32 @@ function StockBadge({ l }: { l: PoLineView }) {
   return <span className="rounded-full bg-surface-2 px-2.5 py-0.5 text-[12px] font-semibold text-muted">Stock unknown</span>;
 }
 
-function Lines({ po, canMake, needItems, items, act, busy }: { po: PoView; canMake: boolean; needItems: () => Promise<Item[]>; items: Item[] | null; act: Act; busy: string }) {
+export function Lines({ po, canMake, needItems, items, act, busy }: { po: PoView; canMake: boolean; needItems: () => Promise<Item[]>; items: Item[] | null; act: Act; busy: string }) {
   const [adding, setAdding] = useState(false);
   const [text, setText] = useState("");
+  // Folded by default (owner, 30 Nov: "the items should be collapsed, don't want to see everything in front").
+  const [open, setOpen] = useState(false);
   const toOrder = po.lines.filter((l) => { const s = stockState(l.qty, l.onHand, l.service); return l.itemId && (s.state === "none" || s.state === "short"); });
   const fresh = po.lines.filter((l) => !l.itemId);
   const inStock = po.lines.filter((l) => l.itemId && ["ok", "service"].includes(stockState(l.qty, l.onHand, l.service).state));
   const total = po.lines.reduce((t, l) => t + (l.qty ?? 0) * (l.rate ?? l.unitRate ?? 0), 0);
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <span className="w-[86px] shrink-0 text-[12.5px] font-medium text-muted">Items</span>
+    <div className="space-y-2 border-t border-line/70 pt-3">
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="-mx-2 flex w-[calc(100%+16px)] flex-wrap items-baseline gap-x-3 gap-y-1 rounded-lg px-2 py-1 text-left hover:bg-surface-2/70">
+        <span className="inline-flex w-[120px] shrink-0 items-center gap-1 text-[12.5px] font-semibold text-ink-2">
+          <svg viewBox="0 0 16 16" width="12" height="12" className={`shrink-0 transition ${open ? "rotate-90" : ""}`} aria-hidden><path d="m6 4 4 4-4 4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          Items · {po.lines.length}
+        </span>
         {po.lines.length ? (
           <span className="text-[12.5px] text-muted">{total > 0 && <span className="num font-semibold text-ink-2">{inr(total)} before tax · </span>}{inStock.length} of {po.lines.length} in stock{toOrder.length ? ` · to order: ${toOrder.map((l) => l.itemName ?? l.text).join(", ").slice(0, 160)}` : ""}{fresh.length ? ` · ${fresh.length} not one of our items yet` : ""}</span>
-        ) : <span className="text-[12.5px] text-muted">{po.look === "due" ? "Reading the scan…" : "No items could be read off this PDF. Add them below."}</span>}
-      </div>
-      {po.lines.length > 0 && (
+        ) : <span className="text-[12.5px] text-muted">{po.look === "due" ? "Reading the scan…" : "No items could be read off this PDF. Open to add them."}</span>}
+      </button>
+      {open && po.lines.length > 0 && (
         <ul className="divide-y divide-line/60 rounded-xl border border-line/80">
           {po.lines.map((l) => <LineRow key={l.id} po={po} l={l} canMake={canMake} needItems={needItems} items={items} act={act} busy={busy} />)}
         </ul>
       )}
-      {canMake && (adding ? (
+      {open && canMake && !po.pi && (adding ? (
         <form className="flex flex-wrap gap-2" onSubmit={async (e) => { e.preventDefault(); if (!text.trim()) return; const ok = await act("add", { action: "line", text, qty: 1 }); if (ok) { setText(""); setAdding(false); } }}>
           <input autoFocus className={`${field} w-full max-w-md`} placeholder="What the item is, as on the PO" value={text} onChange={(e) => setText(e.target.value)} />
           <button type="submit" disabled={busy === "add"} className={mainBtn}>{busy === "add" ? <Busy text="Adding…" /> : "Add"}</button>
@@ -643,7 +393,7 @@ function MakeItem({ l, busy, onMake, onClose }: { l: PoLineView; busy: boolean; 
 
 /* ---------------- Quotation and PI ---------------- */
 
-function QuoteAndPi({ po, canMake, act, busy }: { po: PoView; canMake: boolean; act: Act; busy: string }) {
+export function QuoteAndPi({ po, canMake, act, busy }: { po: PoView; canMake: boolean; act: Act; busy: string }) {
   const [quotes, setQuotes] = useState<QuoteHit[] | null>(null);
   const [pick, setPick] = useState("");
   const [loading, setLoading] = useState(false);
@@ -730,36 +480,10 @@ function QuoteAndPi({ po, canMake, act, busy }: { po: PoView; canMake: boolean; 
 
 /* ---------------- SureShip ---------------- */
 
-const shipWhen = (s?: string) => (s ? new Date(s).toLocaleString("en-IN", { day: "numeric", month: "short", ...(s.length > 10 && !s.endsWith("T00:00:00.000Z") ? { hour: "numeric", minute: "2-digit" } : {}) }) : "");
-
-/** The order's shipments as SureShip has them (owner: from "Shipment sent" on, SureShip does it all; we only show it). */
-function Shipments({ ships }: { ships: ShipLite[] }) {
-  return (
-    <div className="flex flex-wrap gap-2 text-[13.5px]">
-      <span className="w-[86px] shrink-0 text-[12.5px] font-medium text-muted">SureShip</span>
-      <ul className="min-w-0 flex-1 space-y-1.5">
-        {ships.map((s) => {
-          const st = shipState(s);
-          return (
-            <li key={s.id} className={`rounded-xl px-3.5 py-2.5 ${st.state === "attention" ? "bg-high-bg" : st.state === "done" ? "bg-low-bg/60" : "bg-info-bg/60"}`}>
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span className={`rounded-full px-2.5 py-0.5 text-[12px] font-semibold ${st.state === "attention" ? "bg-high text-surface" : st.state === "done" ? "bg-low text-surface" : "bg-info text-surface"}`}>{st.state === "done" ? "Delivered" : st.state === "attention" ? "Needs attention" : "On its way"}</span>
-                <span className="num font-semibold text-ink">{s.tracking}</span>
-                <span className="text-[12.5px] text-ink-2">{s.carrier}{s.invoice ? ` · invoice ${s.invoice}` : ""}{s.shippedOn ? ` · sent ${day(s.shippedOn)}` : ""}{s.deliveredAt && st.state === "done" ? ` · delivered ${shipWhen(s.deliveredAt)}` : ""}</span>
-              </div>
-              {st.state === "attention" && <p className="mt-1 text-[12.5px] font-semibold text-high">{st.why}</p>}
-              {s.last?.text && <p className="mt-1 text-[12.5px] text-ink-2">{s.last.text}{s.last.place ? ` · ${s.last.place}` : ""}{s.last.at ? <span className="text-muted"> · {shipWhen(s.last.at)}</span> : null}</p>}
-              {s.product && <p className="text-[12px] text-muted">{s.product}</p>}
-            </li>
-          );
-        })}
-      </ul>
-    </div>
-  );
-}
+export const shipWhen = (s?: string) => (s ? new Date(s).toLocaleString("en-IN", { day: "numeric", month: "short", ...(s.length > 10 && !s.endsWith("T00:00:00.000Z") ? { hour: "numeric", minute: "2-digit" } : {}) }) : "");
 
 /** SureShip's connection: when it was read, Refresh; Admin saves its login once. */
-function SureshipBar({ s, onDone }: { s: Sure; onDone: () => void }) {
+export function SureshipBar({ s, onDone }: { s: Sure; onDone: () => void }) {
   const [open, setOpen] = useState(false);
   const [email, setEmail] = useState(""), [pw, setPw] = useState("");
   const [busy, setBusy] = useState(false), [msg, setMsg] = useState("");

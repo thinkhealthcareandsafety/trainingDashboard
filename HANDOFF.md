@@ -52,6 +52,13 @@ Tabs: "PO orders" | "Training logistics" (Arti's board via `FollowUpBoard only="
 (saved via the page, never in code). Shipment ↔ order by `zohoShipment.salesorderNumber` (PI) or invoice number of that
 PI. States: delivered = done; exception/followed up/unknown tracking/no update 5 days = needs attention; else on its way.
 Filters "Needs attention" / "Delivered". Rules + tests in `poIntake.ts` / `tests/sureship.test.ts`.
+**Redo (30 Nov, owner: "less cluttered, see all POs and progress"):** tabs Orders | Waiting for PO | Training logistics
+(`src/components/logistics/`: OrdersView, OrderPane, SureshipTimeline, WaitingForPo, parts). Orders = 5 tiles (New PO ·
+Packing · Shipping · Needs attention · Delivered, `orderStage()`), slim list (needs-work first), order pane = progress strip
++ one "Next" card + folded Items / Quote & PI / Packing steps + SureShip timeline with "Customer told · auto" from
+`bookedNoticeSentAt` / `outForDeliveryNoticeSentAt` / `deliveryNoticeSentAt` (delivered message = our thank you) + receipt.
+Zoho PIs since 1 April (all, verbal too) linked to their quote by reference; quotes without an order only in Waiting for PO
+(`?openQuotes=1`). Strict step order kept (owner).
 
 **Next:**
 1. Owner checks the PI rows after Ctrl+Shift+R (on 28 Nov a search for "1267" showed nothing — that page was older than

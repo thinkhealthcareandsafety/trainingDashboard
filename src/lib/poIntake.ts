@@ -327,6 +327,12 @@ export type ShipLite = {
   id: string; tracking: string; carrier: string; status: string; shippedOn?: string; deliveredAt?: string;
   pi?: string; invoice?: string; product?: string; last?: { text: string; at?: string; place?: string };
   followUp?: boolean; unknown?: boolean; link?: string;
+  /** When SureShip told the customer, by itself: booked, out for delivery, delivered (= our thank you, owner 30 Nov). */
+  notices?: { booked?: string; outForDelivery?: string; delivered?: string };
+  /** Who received it and how (confirmed by staff or the customer). */
+  receipt?: { at: string; by?: string; relation?: string; condition?: string; via?: string };
+  /** The courier's updates, oldest first (the last 10). */
+  checkpoints?: { text: string; at?: string; place?: string; status?: string }[];
 };
 export type ShipState = "done" | "moving" | "attention";
 
@@ -346,6 +352,9 @@ export function shipLite(s: Record<string, unknown>): ShipLite {
     followUp: o(s.exceptionFollowUp).isBeingFollowedUp === true || undefined,
     unknown: s.trackingUnknown === true || undefined,
     link: str(o(s.booking).trackingLink) || undefined,
+    notices: (() => { const n = { booked: str(s.bookedNoticeSentAt) || undefined, outForDelivery: str(s.outForDeliveryNoticeSentAt) || undefined, delivered: str(s.deliveryNoticeSentAt) || undefined }; return n.booked || n.outForDelivery || n.delivered ? n : undefined; })(),
+    receipt: str(o(s.receipt).confirmedAt) ? { at: str(o(s.receipt).confirmedAt), by: str(o(s.receipt).receivedBy) || undefined, relation: str(o(s.receipt).relation) || undefined, condition: str(o(s.receipt).condition) || undefined, via: str(o(s.receipt).via) || undefined } : undefined,
+    checkpoints: cps.slice(-10).map((c) => ({ text: str(c.description || c.status), at: str(c.checkpointTime) || undefined, place: str(c.location) || undefined, status: str(c.status) || undefined })),
   };
 }
 
@@ -374,3 +383,29 @@ export function orderShipState(list: ShipLite[], now = Date.now()): { state: Shi
   const st = list.map((s) => shipState(s, now));
   return st.find((x) => x.state === "attention") ?? st.find((x) => x.state === "moving") ?? st[0];
 }
+
+/* ---------------- One stage per order (the page's tiles, owner 30 Nov: "see all POs and their progress") ---------------- */
+
+export type OrderStage = "new" | "packing" | "shipping" | "attention" | "delivered";
+export const ORDER_STAGES: { key: OrderStage; label: string }[] = [
+  { key: "new", label: "New PO" }, { key: "packing", label: "Packing" }, { key: "shipping", label: "Shipping" },
+  { key: "attention", label: "Needs attention" }, { key: "delivered", label: "Delivered" },
+];
+/** The list's order: what needs work first. */
+export const STAGE_RANK: Record<OrderStage, number> = { attention: 0, new: 1, packing: 2, shipping: 3, delivered: 4 };
+
+/**
+ * Where an order stands: New (no PI yet) → Packing (PI made, our steps going) → Shipping / Needs attention / Delivered
+ * (SureShip's say). Our steps all done with no SureShip shipment: delivered when Zoho invoiced it (a PI brought in from
+ * Zoho already invoiced — counted as gone), else waiting to show up in SureShip (shipping).
+ */
+export function orderStage(o: { pi?: unknown; steps: Partial<Record<PoStep, StepMark>>; ships: ShipLite[]; source?: { kind: string } }, now = Date.now()): OrderStage {
+  if (!o.pi) return "new";
+  const sh = orderShipState(o.ships, now);
+  if (sh) return sh.state === "done" ? "delivered" : sh.state === "attention" ? "attention" : "shipping";
+  if (stepOf(o.steps) !== "done") return "packing";
+  return o.source?.kind === "zoho" ? "delivered" : "shipping";
+}
+
+/** A delivered shipment whose "delivered" message (our thank you) SureShip didn't send. */
+export const thankYouMissing = (s: ShipLite) => s.status === "delivered" && !s.notices?.delivered;

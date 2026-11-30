@@ -54,7 +54,8 @@ async function tokenOf(c: Conn, force = false): Promise<string> {
 /** Every SureShip shipment (slim), read again when older than 30 minutes (or `force`). Never throws: the last copy stays. */
 export async function refreshShipments(force = false): Promise<ShipLite[]> {
   const kept = await (await keptCol()).findOne({ _id: "sureship_ships" });
-  if (!force && kept && Date.now() - Date.parse(kept.at) < FRESH_MS) return kept.list;
+  // A copy made before the messages / courier updates were kept (30 Nov) is read again.
+  if (!force && kept && Date.now() - Date.parse(kept.at) < FRESH_MS && (!kept.list.length || kept.list[0].checkpoints)) return kept.list;
   const c = await (await kv()).findOne({ _id: "sureship" });
   if (!c) return kept?.list ?? [];
   try {

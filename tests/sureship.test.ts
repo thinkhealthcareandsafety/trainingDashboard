@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { orderShipState, shipLite, shipState, shipmentsOf } from "../src/lib/poIntake";
+import { orderShipState, orderStage, shipLite, shipState, shipmentsOf, thankYouMissing } from "../src/lib/poIntake";
 
 // Made-up shipments in SureShip's shape (owner, 30 Nov: from "Shipment sent" on, SureShip does it all; we copy its status).
 
@@ -38,4 +38,31 @@ test("an order's shipments: by its PI or an invoice made from it; the worst stat
   assert.equal(orderShipState([b], now)?.state, "done");
   assert.equal(orderShipState([a, b], now)?.state, "moving");
   assert.equal(orderShipState([], now), null);
+});
+
+test("SureShip's own messages to the customer, the receipt and the courier's updates are kept", () => {
+  const s = shipLite(raw({
+    status: "delivered", bookedNoticeSentAt: "2026-11-25T10:00:00.000Z", outForDeliveryNoticeSentAt: "2026-11-27T06:00:00.000Z", deliveryNoticeSentAt: "2026-11-27T12:00:00.000Z",
+    receipt: { confirmedAt: "2026-11-28T05:00:00.000Z", receivedBy: "Ravi", relation: "self", condition: "good", via: "staff" },
+  }));
+  assert.deepEqual(s.notices, { booked: "2026-11-25T10:00:00.000Z", outForDelivery: "2026-11-27T06:00:00.000Z", delivered: "2026-11-27T12:00:00.000Z" });
+  assert.equal(s.receipt?.by, "Ravi");
+  assert.equal(s.checkpoints?.length, 1);
+  assert.equal(thankYouMissing(s), false);
+  assert.equal(thankYouMissing(shipLite(raw({ status: "delivered" }))), true);
+  assert.equal(shipLite(raw()).notices, undefined);
+});
+
+test("one stage per order: new → packing → shipping / needs attention / delivered", () => {
+  const now = Date.parse("2026-11-30T10:00:00Z");
+  const m = { at: "2026-11-29T00:00:00Z", by: "x" };
+  const all = { received: m, stock: m, packing: m, label: m, address: m, courier: m };
+  const moving = shipLite(raw()), done = shipLite(raw({ status: "delivered" })), bad = shipLite(raw({ status: "exception" }));
+  assert.equal(orderStage({ steps: { received: m }, ships: [] }, now), "new");
+  assert.equal(orderStage({ pi: {}, steps: { received: m, stock: m }, ships: [] }, now), "packing");
+  assert.equal(orderStage({ pi: {}, steps: { received: m }, ships: [moving] }, now), "shipping");
+  assert.equal(orderStage({ pi: {}, steps: all, ships: [bad] }, now), "attention");
+  assert.equal(orderStage({ pi: {}, steps: all, ships: [done] }, now), "delivered");
+  assert.equal(orderStage({ pi: {}, steps: all, ships: [], source: { kind: "zoho" } }, now), "delivered");
+  assert.equal(orderStage({ pi: {}, steps: all, ships: [], source: { kind: "mail" } }, now), "shipping");
 });

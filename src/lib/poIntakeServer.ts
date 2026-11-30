@@ -19,7 +19,7 @@ const MAX_PDF = 10 * 1024 * 1024;
 const CHECK_EVERY_MS = 3 * 60_000;
 const MAX_TEXT = 120_000;
 
-type Src = { kind: "mail"; from: string; subject: string; at: string; messageId: string; folderId: string; attachmentId: string } | { kind: "upload"; by: string };
+type Src = { kind: "mail"; from: string; subject: string; at: string; messageId: string; folderId: string; attachmentId: string } | { kind: "upload"; by: string } | { kind: "zoho"; by: string } | { kind: "quote"; by: string };
 export type PoDoc = {
   _id: string;
   source: Src;
@@ -233,9 +233,107 @@ async function invoicesByPi(): Promise<Map<string, string[]>> {
   return m;
 }
 
+/* ---------------- Orders already in Zoho Books ---------------- */
+
+const ZOHO_EVERY_MS = 30 * 60_000;
+/** 1 April of this financial year (owner, 30 Nov: "goods only, this financial year"). */
+export function fyStart(today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)): string {
+  const y = Number(today.slice(0, 4)), m = Number(today.slice(5, 7));
+  return `${m >= 4 ? y : y - 1}-04-01`;
+}
+type EstRow = { _id: string; id: string; lmt?: string; row: Record<string, unknown> };
+/** Our quotations by number (a PI's reference is its quote's number). */
+async function quotesByNumber(from: string): Promise<Map<string, EstRow>> {
+  const rows = await (await db()).collection<EstRow>("salesDocs").find({ kind: "estimates", "row.date": { $gte: from } }).toArray();
+  return new Map(rows.map((r) => [String(r.row.estimate_number ?? ""), r]));
+}
+/**
+ * The PIs of the last 90 days that carry a real PO number (not "Verbal"), goods (not training only): each is an order here
+ * too, its PI already made (owner, 30 Nov: "where are the other POs, there's a ton of them on our Zoho Books"). Made once
+ * (`po_z<PI id>`), so ticks and notes stay; an invoiced PI counts as shipped (its steps ticked, SureShip says the rest).
+ * At most every 30 minutes, when the page opens.
+ */
+export async function importZohoPis(force = false): Promise<number> {
+  const k = await kv();
+  const st = await k.findOne({ _id: "logi_zoho" });
+  if (!force && st?.at && Date.now() - Date.parse(st.at) < ZOHO_EVERY_MS) return 0;
+  await k.updateOne({ _id: "logi_zoho" }, { $set: { at: now() } }, { upsert: true });
+  const { poKey } = await import("./poMatch");
+  const { itemSets } = await import("./zoho");
+  const from = fyStart();
+  type SoRow = { id: string; row: Record<string, unknown> };
+  // Every PI of the year (a verbal order is an order too); the PO number kept when it's a real one.
+  const rows = (await (await db()).collection<SoRow>("salesDocs").find({ kind: "salesorders", "row.date": { $gte: from } }).toArray())
+    .filter((r) => String(r.row.status ?? "") !== "void");
+  const byNumber = await quotesByNumber(`${Number(from.slice(0, 4)) - 1}${from.slice(4)}`);
+  const quoteOf = (r: SoRow) => { const q = byNumber.get(String(r.row.reference_number ?? "").trim()); return q ? { id: String(q.id), number: String(q.row.estimate_number ?? ""), made: false, sent: true, at: `${String(q.row.date ?? "").slice(0, 10)}T09:00:00.000Z`, by: "Zoho Books" } : undefined; };
+  if (!rows.length) return 0;
+  const col = await pos();
+  const have = new Set((await col.find({ "pi.id": { $in: rows.map((r) => String(r.id)) } }, { projection: { "pi.id": 1 } }).toArray()).map((d) => d.pi!.id));
+  // Each PI's items (Zoho Analytics' copy, up to 6 hours old): a PI of training items only isn't a shipment.
+  const { copyTables } = await import("./analytics/source");
+  const t = await copyTables().catch(() => null);
+  const soItems = new Map<string, { productId: string; qty: number; sub: number }[]>();
+  for (const r of (t?.salesOrderItems ?? []) as Record<string, string>[]) {
+    const id = String(r["Sales order ID"] ?? "");
+    if (!id) continue;
+    soItems.set(id, [...(soItems.get(id) ?? []), { productId: String(r["Product ID"] ?? ""), qty: Number(r["Quantity"]) || 0, sub: Number(String(r["Sub Total (BCY)"] ?? "").replace(/[^\d.]/g, "")) || 0 }]);
+  }
+  const zItems = ((await k.findOne({ _id: "zoho_items" })) as { items?: ZItem[] } | null)?.items ?? [];
+  const training = itemSets(zItems).training;
+  const names = new Map(zItems.map((i) => [i.id, i.name]));
+  // Brought in before with no items (Analytics hadn't caught up): looked at again.
+  const empty = new Set((await col.find({ "source.kind": "zoho", lines: { $size: 0 } }, { projection: { _id: 1 } }).toArray()).map((d) => d._id));
+  const { booksApi } = await import("./quotations");
+  let added = 0, asked = 0;
+  for (const r of rows) {
+    const soId = String(r.id);
+    const zid = `po_z${soId}`;
+    const again = empty.has(zid);
+    if (have.has(soId) && !again) {
+      const q = quoteOf(r);
+      if (q) await col.updateOne({ "pi.id": soId, quote: { $exists: false } }, { $set: { quote: q } });
+      continue;
+    }
+    let items = soItems.get(soId) ?? [];
+    // Not in Analytics' copy yet: the PI's items from Zoho Books itself (a few a time).
+    if (!items.length && asked < 40) {
+      asked++;
+      const so = (await booksApi("GET", `/salesorders/${soId}`).catch(() => ({} as Record<string, unknown>))).salesorder as { line_items?: { item_id?: string; quantity?: number; item_total?: number; rate?: number }[] } | undefined;
+      items = (so?.line_items ?? []).map((l) => ({ productId: String(l.item_id ?? ""), qty: Number(l.quantity) || 0, sub: Number(l.item_total) || (Number(l.rate) || 0) * (Number(l.quantity) || 0) }));
+    }
+    if (items.length && items.every((i) => training.has(i.productId))) {
+      if (again) await col.deleteOne({ _id: zid, "source.kind": "zoho" });
+      continue;
+    }
+    if (again) {
+      if (items.length) await col.updateOne({ _id: zid }, { $set: { lines: items.filter((i) => !training.has(i.productId)).map((i, n) => ({ id: `z${n}:${i.productId}`, text: names.get(i.productId) ?? "Item", qty: i.qty || null, rate: i.qty ? Math.round((i.sub / i.qty) * 100) / 100 : null, itemId: i.productId || undefined, score: 1, picked: true })) } });
+      continue;
+    }
+    const date = String(r.row.date ?? "").slice(0, 10);
+    const at = `${date}T09:00:00.000Z`;
+    const invoiced = /invoiced/.test(String(r.row.status ?? "")) && !/partially/.test(String(r.row.status ?? ""));
+    const by = "Zoho Books";
+    const steps: PoDoc["steps"] = invoiced ? Object.fromEntries(PO_STEPS.map((x) => [x.key, { at, by }])) : { received: { at, by } };
+    const doc: PoDoc = {
+      _id: `po_z${soId}`, source: { kind: "zoho", by }, fileName: String(r.row.salesorder_number ?? "PI"), size: 0, text: "", look: "no",
+      poNumber: poKey(r.row.cf_purchase_order_number) ? String(r.row.cf_purchase_order_number ?? "").trim().slice(0, 60) : "", poDate: date,
+      customerId: String(r.row.customer_id ?? "") || undefined, customerName: String(r.row.customer_name ?? "") || undefined, customerHow: "picked",
+      lines: items.filter((i) => !training.has(i.productId)).map((i, n) => ({ id: `z${n}:${i.productId}`, text: names.get(i.productId) ?? "Item", qty: i.qty || null, rate: i.qty ? Math.round((i.sub / i.qty) * 100) / 100 : null, itemId: i.productId || undefined, score: 1, picked: true })),
+      pi: { id: soId, number: String(r.row.salesorder_number ?? ""), at, by, poAttached: r.row.has_attachment === true },
+      ...(quoteOf(r) ? { quote: quoteOf(r) } : {}),
+      steps, createdAt: at,
+    };
+    const res = await col.updateOne({ _id: doc._id }, { $setOnInsert: doc }, { upsert: true });
+    if (res.upsertedCount) added++;
+  }
+  return added;
+}
+
 export async function poList(showHidden = false): Promise<PoView[]> {
+  await importZohoPis().catch((e) => console.error(`[logistics po] Zoho PIs: ${e instanceof Error ? e.message : e}`));
   const [docs, items, stock] = await Promise.all([
-    (await pos()).find(showHidden ? {} : { hidden: { $exists: false } }, { projection: { pdf: 0, text: 0 } }).sort({ createdAt: -1 }).limit(300).toArray(),
+    (await pos()).find(showHidden ? {} : { hidden: { $exists: false } }, { projection: { pdf: 0, text: 0 } }).sort({ createdAt: -1 }).limit(3000).toArray(),
     catalogFull(), onHand(),
   ]);
   const { refreshShipments } = await import("./sureship");
@@ -254,6 +352,82 @@ export async function poList(showHidden = false): Promise<PoView[]> {
       return { ...l, itemName: it?.name, service: it?.service, unitRate: it?.rate, onHand: it ? (it.service ? null : Math.round(stock.get(it.id) ?? 0)) : null };
     }),
   }));
+}
+
+/* ---------------- Every quotation (owner, 30 Nov: "a tracker for every single quotation") ---------------- */
+
+/** A quotation with no order yet: waiting for the PO (or lost / invoiced without one). */
+export type OpenQuote = {
+  id: string; number: string; date: string; status: string; total: number; customerId: string; customerName: string; salesperson?: string;
+  items: { name: string; qty: number }[];
+};
+/**
+ * The goods quotations of this financial year that no order here answers (none of the POs / PIs is from it). Their items
+ * from Zoho Analytics' copy (up to 6 hours old); a quote of training items only is left out (Trainings handles those).
+ */
+export async function quoteRows(orders: { quote?: { id: string } }[]): Promise<OpenQuote[]> {
+  const from = fyStart();
+  const taken = new Set(orders.map((o) => o.quote?.id).filter(Boolean));
+  const rows = [...(await quotesByNumber(from)).values()].filter((r) => !taken.has(String(r.id)) && String(r.row.status ?? "") !== "void");
+  const { copyTables } = await import("./analytics/source");
+  const { itemSets } = await import("./zoho");
+  const t = await copyTables(undefined, true).catch(() => null);
+  const lines = new Map<string, { productId: string; name: string; qty: number }[]>();
+  for (const r of (t?.quoteItems ?? []) as Record<string, string>[]) {
+    const id = String(r["Quote ID"] ?? "");
+    if (id) lines.set(id, [...(lines.get(id) ?? []), { productId: String(r["Product ID"] ?? ""), name: String(r["Item Name"] ?? ""), qty: Number(r["Quantity"]) || 0 }]);
+  }
+  const zItems = ((await (await kv()).findOne({ _id: "zoho_items" })) as { items?: ZItem[] } | null)?.items ?? [];
+  const training = itemSets(zItems).training;
+  return rows.flatMap((r) => {
+    const ls = lines.get(String(r.id)) ?? [];
+    if (ls.length && ls.every((l) => training.has(l.productId))) return [];
+    return [{
+      id: String(r.id), number: String(r.row.estimate_number ?? ""), date: String(r.row.date ?? "").slice(0, 10), status: String(r.row.status ?? ""),
+      total: Number(r.row.total) || 0, customerId: String(r.row.customer_id ?? ""), customerName: String(r.row.customer_name ?? ""),
+      salesperson: String(r.row.salesperson_name ?? "") || undefined, items: ls.filter((l) => !training.has(l.productId)).map((l) => ({ name: l.name, qty: l.qty })),
+    }];
+  }).sort((a, b) => b.date.localeCompare(a.date));
+}
+
+/**
+ * The PO came for this quotation: an order starts from it (with the PO's file, or none — a verbal order). Its customer and
+ * items are the quote's; the PO's number and date are read off the file when there is one.
+ */
+export async function startFromQuote(estimateId: string, file: File | null, by: string): Promise<string> {
+  const row = await (await db()).collection<EstRow>("salesDocs").findOne({ _id: `estimates:${estimateId}` });
+  if (!row) throw new Error("That quotation isn't in our copy of Zoho. Refresh the page.");
+  const col = await pos();
+  const had = await col.findOne({ "quote.id": estimateId }, { projection: { _id: 1 } });
+  if (had) throw new Error("An order for this quotation is already here.");
+  const at = now();
+  const ql = await quoteLines(estimateId, String(row.lmt ?? row.row.last_modified_time ?? ""));
+  const doc: PoDoc = {
+    _id: newId(), source: { kind: "quote", by }, fileName: file ? file.name.slice(0, 200) : `Order on ${row.row.estimate_number}`, size: 0, text: "", look: "no",
+    poNumber: "", customerId: String(row.row.customer_id ?? ""), customerName: String(row.row.customer_name ?? ""), customerHow: "picked",
+    lines: ql.filter((l) => l.itemId).map((l, n) => ({ id: `q${n}:${l.itemId}`, text: l.name, qty: l.qty || null, rate: null, itemId: l.itemId, score: 1, picked: true })),
+    quote: { id: estimateId, number: String(row.row.estimate_number ?? ""), made: false, sent: String(row.row.status) !== "draft", at, by },
+    steps: { received: { at, by } }, createdAt: at,
+  };
+  if (file) {
+    if (file.size > MAX_PDF) throw new Error("The file is over 10 MB.");
+    const isPdf = /pdf/i.test(file.type) || /\.pdf$/i.test(file.name);
+    if (!isPdf && !IMAGE.test(file.name)) throw new Error("Add a PDF, or a photo of the PO (JPG or PNG).");
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const hash = hashOf(bytes);
+    if (await sameFile(hash)) throw new Error("This PO file is already on another order.");
+    const mime = isPdf ? "application/pdf" : mimeOf(file.name);
+    const { text, look } = await readPdf(bytes, mime);
+    const { poFromText } = await import("./invoiceConverterRules");
+    Object.assign(doc, { size: bytes.length, pdf: new Binary(Buffer.from(bytes)), mime, hash, text, look, poNumber: (poFromText(text) || poFromFileName(file.name, text)).slice(0, 60), poDate: poDateOf(text) });
+  }
+  await col.insertOne(doc);
+  return doc._id;
+}
+
+/** Every order's quotation, removed ones too (a quote with an order isn't "waiting for PO"). */
+export async function orderQuotes(): Promise<{ quote?: { id: string } }[]> {
+  return (await pos()).find({ "quote.id": { $exists: true } }, { projection: { "quote.id": 1 } }).toArray();
 }
 
 /** Items to pick from: id, name, rate, stock (active ones). */
