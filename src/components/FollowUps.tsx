@@ -747,7 +747,9 @@ function Board({ member, onSignOut, initialQuery, initialOpen, only, tabs }: { m
   const pipeline = usePipeline();
   const { data } = pipeline;
   // `only`: one board shown by itself (Logistics Follow-ups' second tab, owner 30 Nov).
-  const allowed = only ? boardsFor(member).filter((b) => b === only) : boardsFor(member);
+  // Logistics lives on Logistics Follow-ups now (owner, 30 Nov: "we can remove it from here"), except for whoever has only that board (Arti).
+  const mine = boardsFor(member);
+  const allowed = only ? mine.filter((b) => b === only) : mine.length > 1 ? mine.filter((b) => b !== "logistics") : mine;
   const [boardKind, setBoardKind] = useBoardChoice(allowed);
   const aedMode = boardKind === "aed";
   const fulfilMode = boardKind === "fulfil";
@@ -879,6 +881,8 @@ function Board({ member, onSignOut, initialQuery, initialOpen, only, tabs }: { m
     // A Sales / Fire card: the Sales board first, which loads their data; then the right one of the two (9 Nov: before, a link did nothing until it had loaded).
     const homes: BoardKind[] = isSaleCard(id) ? [sales.data && fireSet.has(id) ? "fire" : "sales"] : id.startsWith("aed:") ? ["aed", "logistics"] : id.startsWith("fulfil:") ? ["fulfil"] : /^logi(pay)?:/.test(id) ? ["logistics"] : ["training"];
     const kind = homes.find((k) => allowed.includes(k));
+    // A Logistics card from a link (Progress tracker to-dos): it opens on the Logistics Follow-ups page.
+    if (!kind && !only && homes.includes("logistics") && mine.includes("logistics")) return void window.location.assign(`/logistics-follow-ups?open=${encodeURIComponent(id)}`);
     if (!kind) return void (wantOpen.current = null);
     if (boardKind !== kind) return setBoardKind(kind);
     const cards = kind === "aed" ? aedBoard?.cards : kind === "fulfil" ? fulBoard?.cards : kind === "logistics" ? logiBoard?.cards : kind === "sales" || kind === "fire" ? salesBoard?.cards : board.cards;

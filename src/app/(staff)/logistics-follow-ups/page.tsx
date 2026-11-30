@@ -17,7 +17,12 @@ export default function LogisticsFollowUpsPage() {
   const { member } = useSession();
   const [tab, setTab] = useState<Tab>("orders");
   const [openOrder, setOpenOrder] = useState<string | null>(null);
-  useEffect(() => { const t = localStorage.getItem("logisticsTab"); if (t === "quotes" || t === "training") setTab(t); }, []);
+  const [openCard, setOpenCard] = useState<string | null>(null); // ?open=<card id>: a Training logistics card from a link
+  useEffect(() => {
+    const card = new URLSearchParams(window.location.search).get("open");
+    if (card) { setOpenCard(card); setTab("training"); return; }
+    const t = localStorage.getItem("logisticsTab"); if (t === "quotes" || t === "training") setTab(t);
+  }, []);
   const pick = (t: Tab) => { setTab(t); localStorage.setItem("logisticsTab", t); };
   const canPo = member ? canConvertInvoices(member) || /^arti\b/i.test(member.name.trim()) : false;
   const hasBoard = member ? boardsFor(member).includes("logistics") : false;
@@ -38,7 +43,7 @@ export default function LogisticsFollowUpsPage() {
       <PageHeader title="Logistics Follow-ups" compact />
       {shown === "orders" && <OrdersView key={openOrder ?? "orders"} tabs={tabBar} openFirst={openOrder} />}
       {shown === "quotes" && <WaitingForPo tabs={tabBar} onStarted={(id) => { setOpenOrder(id); pick("orders"); }} />}
-      {shown === "training" && <FollowUpBoard only="logistics" tabs={tabBar} />}
+      {shown === "training" && <FollowUpBoard key={openCard ?? "board"} only="logistics" tabs={tabBar} initialOpen={openCard} />}
     </>
   );
 }
