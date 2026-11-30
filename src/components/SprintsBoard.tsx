@@ -315,7 +315,9 @@ function TaskPanel({ card, statusId, sprintId, cols, meta, me, onClose, onSaved 
       const full = { ...first, description: d.description ?? "", tags: d.tags ?? [], udf: d.udf ?? {} };
       setT(full); setLoaded(full);
     }).catch(() => { setError("Couldn't read the task"); setLoaded(first); });
-  }, [card, sprintId, first]);
+    // Once per task opened: the board's 30 s refresh hands a new `card` object, and reading again then wiped what was
+    // being typed (owner, 30 Nov: "it keeps refreshing back to the original").
+  }, [card?.id, sprintId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); }; window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [onClose]);
   const set = <K extends keyof Task>(k: K, v: Task[K]) => setT((x) => ({ ...x, [k]: v }));
 
