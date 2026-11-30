@@ -68,11 +68,11 @@ function SideBox({ title, lead, sub, s, tint, hint }: { title: string; lead?: st
   const cell = (label: string, value: string) => (
     <div className="min-w-0">
       <p className="text-[13.5px] font-medium text-muted">{label}</p>
-      <p className="num mt-0.5 truncate text-[20px] font-semibold leading-tight tracking-tight text-ink min-[400px]:text-[22px] sm:text-[28px] 2xl:text-[30px]">{value}</p>
+      <p className="num mt-0.5 truncate text-[20px] font-semibold leading-tight tracking-tight text-ink @[300px]:text-[22px] @[340px]:text-[26px] @[400px]:text-[30px]">{value}</p>
     </div>
   );
   return (
-    <div className={`min-w-0 rounded-2xl px-4 py-4 sm:px-5 ${tint ? "bg-surface-2/70" : "border border-line"}`} title={hint}>
+    <div className={`@container min-w-0 rounded-2xl px-4 py-4 sm:px-5 ${tint ? "bg-surface-2/70" : "border border-line"}`} title={hint}>
       <div className="flex items-baseline justify-between gap-3">
         <p className="truncate text-[15.5px] text-ink-2">{lead && <span className="text-[19px] font-semibold text-ink">{lead} · </span>}<span className="font-semibold">{title}</span></p>
         {sub && <p className="num shrink-0 text-[13px] text-muted">{sub}</p>}
