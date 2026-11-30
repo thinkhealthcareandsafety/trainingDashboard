@@ -12,14 +12,14 @@ export type CardGuess = {
   email?: string; website?: string; gstin?: string; street?: string; street2?: string; city?: string; state?: string; zip?: string;
 };
 
-const COMPANY = /\b(pvt|private|ltd|limited|llp|inc|corp|corporation|company|co\.|industries|enterprises?|solutions?|technologies|tech|services|systems|traders|trading|agencies|associates|group|hotels?|resorts?|hospitals?|healthcare|pharma|foundation|consultants?|international|exports?|imports?|engineering|infra|logistics|labs?|motors|retail|marketing)\b/i;
+const COMPANY = /\b(pvt|private|ltd|limited|llp|inc|corp|corporation|company|co\.|industries|enterprises?|solutions?|technologies|tech|services|systems|traders|trading|agencies|associates|group|hotels?|resorts?|hospitals?|healthcare|pharma|foundation|consultants?|international|associations?|federation|council|exports?|imports?|engineering|infra|logistics|labs?|motors|retail|marketing)\b/i;
 const ROLE = /\b(manager|director|engineer|executive|officer|head|ceo|cfo|coo|cto|founder|co-founder|proprietor|partner|owner|president|vice|consultant|sales|purchase|procurement|admin|administrator|hr|lead|specialist|coordinator|supervisor|incharge|in-charge|chairman|md|gm|agm|dgm|vp|accounts?|marketing|operations?|business development|associate)\b/i;
 const ADDRESS = /\b(road|rd\.?|street|st\.|floor|flr|plot|near|opp\.?|opposite|sector|nagar|building|bldg|tower|complex|plaza|chowk|lane|marg|park|estate|midc|phase|block|wing|shop|office no|unit|society|colony|layout|cross|main|highway|area|village|taluka|dist\.?|district)\b|\d+[/,-]\d+/i;
 const CITIES = ["Mumbai", "Navi Mumbai", "Thane", "Pune", "Pimpri", "Chinchwad", "Nagpur", "Nashik", "Aurangabad", "Delhi", "New Delhi", "Noida", "Gurgaon", "Gurugram", "Faridabad", "Ghaziabad", "Bengaluru", "Bangalore", "Chennai", "Hyderabad", "Secunderabad", "Kolkata", "Ahmedabad", "Surat", "Vadodara", "Rajkot", "Jaipur", "Lucknow", "Kanpur", "Indore", "Bhopal", "Goa", "Panaji", "Margao", "Kochi", "Cochin", "Thiruvananthapuram", "Coimbatore", "Madurai", "Visakhapatnam", "Vijayawada", "Bhubaneswar", "Patna", "Ranchi", "Chandigarh", "Mohali", "Ludhiana", "Amritsar", "Dehradun", "Guwahati", "Raipur", "Mysuru", "Mysore", "Mangaluru", "Mangalore", "Hubli", "Belgaum", "Kolhapur", "Solapur", "Udaipur", "Jodhpur", "Agra", "Varanasi"];
 const FREE_MAIL = /@(gmail|yahoo|hotmail|outlook|rediffmail|live|icloud|aol|protonmail|ymail)\./i;
 
 /** A line as read: odd marks out, and the one or two letters a phone / mail / pin icon is read as ("BN +91 …", "El www…"). */
-const tidy = (s: string) => s.replace(/([A-Za-z0-9])[®©](?=[A-Za-z0-9])/g, "$1@").replace(/[|_~`•●▪◆■®©]+/g, " ").replace(/\s+/g, " ").trim()
+const tidy = (s: string) => s.replace(/([A-Za-z0-9])[®©](?=[A-Za-z0-9])/g, "$1@").replace(/\bwww\.\s+(?=[a-z0-9])/gi, "www.").replace(/[|_~`•●▪◆■®©]+/g, " ").replace(/\s+/g, " ").trim()
   .replace(/^(?!(?:mr|ms|dr)\b)[A-Za-z]{1,2}\s+(?=[+\d(]|www\.|[\w.%+-]+@|plot\b|shop\b|flat\b|office\b|unit\b|door\b|no\.)/i, "");
 /** States by name (an address says "Gujarat - 360022"), as Zoho's codes. */
 const STATES: [RegExp, string][] = [
@@ -32,10 +32,11 @@ const STATES: [RegExp, string][] = [
 const STATE_WORDS = /\b(maharashtra|gujarat|karnataka|tamil ?nadu|telangana|kerala|andhra pradesh|uttar pradesh|west bengal|haryana|rajasthan|punjab|madhya pradesh|chhattisgarh|odisha|orissa|bihar|jharkhand|uttarakhand|himachal pradesh|assam|india)\b/gi;
 const title = (s: string) => s.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
 
+const PHONE_RE = /(?:\+?\s?91[\s-]*|0)?(?:\(?\d{2,5}\)?[\s-]*)?\d[\d\s-]{6,12}\d/g;
 /** Indian phone numbers on the card, as +91 and ten digits (mobiles) or with their area code (landlines). */
 export function phonesIn(text: string): string[] {
   const out: string[] = [];
-  for (const m of text.matchAll(/(?:\+?\s?91[\s-]*|0)?(?:\(?\d{2,5}\)?[\s-]*)?\d[\d\s-]{6,12}\d/g)) {
+  for (const m of text.matchAll(PHONE_RE)) {
     const d = m[0].replace(/\D/g, "");
     const core = d.replace(/^(91|0)(?=\d{10}$)/, "");
     if (/^[6-9]\d{9}$/.test(core)) out.push(`+91 ${core}`);
@@ -55,16 +56,22 @@ export function parseCard(text: string): CardGuess {
   g.website = all.match(/\b(?:https?:\/\/)?(?:www\.)[A-Za-z0-9-]+(?:\.[A-Za-z]{2,})+\b/i)?.[0].toLowerCase();
   const gst = all.toUpperCase().replace(/\s+/g, "").match(/\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]/)?.[0];
   if (gst && GSTIN_RE.test(gst)) { g.gstin = gst; g.state = fromGstin(gst).state; }
-  const pin = all.match(/\b(\d{3})\s?(\d{3})\b(?![\d-])/);
+  // The PIN code: six digits that aren't part of a phone number ("+91 836 957 2050" holds "836 957").
+  let noPhones = all;
+  for (const m of all.matchAll(PHONE_RE)) if (phonesIn(m[0]).length) noPhones = noPhones.replace(m[0], " ");
+  const pin = noPhones.match(/\b(\d{3})\s?(\d{3})\b(?![\d-])/);
   if (pin && /^[1-8]/.test(pin[1])) g.zip = pin[1] + pin[2];
 
   const used = new Set<string>();
   const plain = (l: string) => !/@|www\.|https?:|\d{5,}/i.test(l) && !/^(ph|tel|mob|mobile|cell|fax|email|e-mail|web|gst|gstin)\b/i.test(l);
-  // Company: a line that says so (Pvt Ltd, Industries …), else the email's own domain.
-  const co = lines.find((l) => COMPANY.test(l) && plain(l) && !ROLE.test(l.replace(COMPANY, "")) && l.length <= 70)
-    ?? lines.find((l) => COMPANY.test(l) && plain(l) && l.length <= 70);
+  // Company: a line that says so (Pvt Ltd, Industries, Association …), else the email's own domain. A website or email on
+  // the same line is left out ("Fire and Security Association of India www.fsai.in").
+  const bare = (l: string) => l.replace(/\S+@\S+|\b(?:https?:\/\/)?www\.\S+/gi, "").replace(/\s+/g, " ").trim();
+  const isCo = (l: string) => COMPANY.test(bare(l)) && plain(bare(l)) && bare(l).length <= 70;
+  const coLine = lines.find((l) => isCo(l) && !ROLE.test(bare(l).replace(COMPANY, ""))) ?? lines.find(isCo);
+  const co = coLine && bare(coLine);
   // An all-capitals line is written the usual way ("INFINITY INDUSTRIES PVT LTD" → "Infinity Industries Pvt Ltd").
-  if (co) { g.company = /[a-z]/.test(co) ? co : title(co).replace(/\bLlp\b/g, "LLP"); used.add(co); }
+  if (co && coLine) { g.company = /[a-z]/.test(co) ? co : title(co).replace(/\bLlp\b/g, "LLP"); used.add(coLine); }
   else {
     // No such line: the name the email or website is made of, as the card's own words spell it ("ARMOR" "FIRE" → Armor Fire).
     const stem = (g.email && !FREE_MAIL.test(g.email) ? g.email.split("@")[1] : g.website?.replace(/^(https?:\/\/)?www\./, ""))?.split(".")[0].replace(/[^a-z0-9]/gi, "").toLowerCase();
@@ -108,8 +115,16 @@ export function parseCard(text: string): CardGuess {
   // The address: the lines that look like one (road, floor, plot …, or the line with the PIN code).
   const addr = lines.filter((l) => !used.has(l) && !/@|www\.|https?:/i.test(l) && (ADDRESS.test(l) || (g.zip && l.replace(/\s/g, "").includes(g.zip))) && !/^(ph|tel|mob|mobile|fax|gst)/i.test(l))
     .map((l) => l.replace(/\b(?:ph|tel|mob|mobile|cell)\b.*$/i, "").replace(/[,\s-]+$/, "").trim()).filter(Boolean);
-  if (!g.state) g.state = STATES.find(([re]) => re.test(addr.join(" ") || all))?.[1];
-  const city = CITIES.find((c) => new RegExp(`\\b${c}\\b`, "i").test(addr.join(" ") || all));
+  // A list of branches ("Ahmedabad • Bengaluru • Chennai … Tirupur • Visakhapatnam • UAE") says nothing about where this
+  // person is: with no address to go by, only a line that is little more than a place ("Pune", "Rajkot, Gujarat") counts.
+  const placeOnly = (l: string) => {
+    const rest = CITIES.reduce((s, c) => s.replace(new RegExp(`\\b${c}\\b`, "gi"), " "), l).replace(STATE_WORDS, " ").replace(/[^A-Za-z]+/g, " ").trim();
+    const named = CITIES.filter((c) => new RegExp(`\\b${c}\\b`, "i").test(l)).length + (l.match(STATE_WORDS)?.length ?? 0);
+    return named >= 1 && named <= 2 && (rest ? rest.split(" ").length : 0) <= 1;
+  };
+  const where = addr.join(" ") || lines.filter(placeOnly).join("\n");
+  if (!g.state) g.state = STATES.find(([re]) => re.test(where))?.[1];
+  const city = CITIES.find((c) => new RegExp(`\\b${c}\\b`, "i").test(where));
   if (city) g.city = city;
   const street = addr.map((l) => l.replace(new RegExp(`\\b${city ?? "$^"}\\b.*$`, "i"), "").replace(/\b\d{3}\s?\d{3}\b/, "").replace(STATE_WORDS, "").replace(/[,\s-]+$/, "").replace(/^[,\s-]+/, "").trim()).filter((l) => l.length > 2);
   if (street.length) {

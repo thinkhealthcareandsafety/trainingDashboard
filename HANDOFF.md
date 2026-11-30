@@ -1,6 +1,56 @@
 # Handoff — ThinkHealth Training Dashboard
 
-## Start of the next session (39) — read this block first
+## Start of the next session (40) — read this block first
+
+_Written Mon 30 Nov 2026, end of session 39 (27–28 Nov). Owner: Sumit; Jasmeet Singh (he/him) may be typing. Rules:
+**push only on "push"; short replies in plain words.** Never print secret / PIN values; never write test data to cardEvents._
+
+**Where things stand (all pushed, last `2f0d4a0`):**
+- Live: `training-dashboard-zeta-ten.vercel.app` (+ work. / training.thinkhealth.in). Ignore failed statuses from `-xfwl`.
+  The new account ALSO has a second project **`training-dashboard-n5zt`** building every push (double build use) — owner
+  to check which project holds the domains and delete the extra one. After a push, tell the owner to **Ctrl+Shift+R**.
+- Find POs auto-scan stays OFF (`PO_AUTO_SCAN = false`). Card scanner live (`card-scanner-sigma-two`), ~4–6 s per card;
+  still only ONE sample card in `D:\download\Shared Office Download Folder\Jasmeet\cards` (reads fully right). No rule
+  work possible until the owner adds more photos there.
+- Repo still PUBLIC on GitHub — remind the owner to make it private.
+
+**Invoice Converter — what session 39 built (see the bullets in the s39 block below for file/route details):**
+1. A report whose name carries the PO number is an attachment, not a "second PO" (`splitAttachments`).
+2. **DSC signing (replaces Zoho Sign's Merge & draft):** "Sign with DSC" queues the merged PDF (`src/lib/dscJobs.ts`);
+   the **signer PC = Sumit's PC** (`d:\Projects\Training Dashboard\dsc-signer`, local git only, v1.1.0, auto-starts hidden,
+   paired to work.thinkhealth.in, **PIN saved** via save-pin.cmd) picks it up, signs with the token (mToken, PantaSign
+   Class 3 "SUMIT SHAH", valid to 19 Sep 2028), sends it back; it lands on the invoice as "Invoice <n> signed.pdf" and
+   downloads for whoever clicked. Anyone with converter access can sign (owner's choice). Worked live (2026-01-589, -602,
+   -609). Stamp: under the T&C "Bank Address" line on the invoice's first page. Signer log: `%APPDATA%\ThinkHealthDSC\signer.log`.
+   If the page says "signer PC is off" or signing fails "token isn't plugged in": the pendrive is out / PC off.
+   Setup for another PC: page → "Set up the signer PC" (Sumit/Admin), download `public/dsc-signer.zip` (rebuild with
+   `node build.mjs <zip>` in dsc-signer after signer changes).
+3. **Views:** grouped **By customer** (default) | **Latest invoices** (one list, newest first) toggle.
+4. **One picker** for Download PDF and Sign with DSC: tick parts, numbered 1, 2, 3 = order in the PDF (Invoice, PO,
+   E-way bill, PI, each attachment by its Zoho name — invoice's then PI's, same names once).
+5. **Every PI is listed** (1,133, from salesDocs) with its invoices inside (`PiBlock`): PO number on the PI (+ its invoices),
+   Attach PO PDF (PI + its invoices without one), + Add files to the PI, PI picker (PI / its invoices / its files).
+
+**Session 40 (30 Nov), not pushed yet:** PI 1267 is in salesDocs and passes the page's search filter (server side OK);
+PO save on a PI checked: `PUT /salesorder/{id}/customfields` answered "Custom Fields Updated Successfully" (same value
+written back on 1267). Card scanner: 2nd card (FSAI, `1000145378.jpg`) fixed in `cardScan.ts` — "www. x" with a space,
+Association/Federation/Council as company words, company line with a website on it, PIN not taken from phone digits,
+branch-city lists ignored for city/state; test added.
+
+**Next:**
+1. Owner checks the PI rows after Ctrl+Shift+R (on 28 Nov a search for "1267" showed nothing — that page was older than
+   the 14:21 deploy; Performa-25-1267 IS in salesDocs, draft, J P Morgan India). If it still doesn't show, debug the
+   `shown` filter / customer grouping in `InvoiceConverter.tsx`.
+2. **Untested live:** saving a PO number on a PI (`setPiPo` → `PUT /salesorder/{id}/customfields`). If Zoho refuses,
+   check the endpoint/body and fix.
+3. Card scanner: wait for more photos; then fix `src/lib/cardScan.ts` + one test per card.
+4. Ideas not built: Sign with DSC on a PI-only row; PI rows in the "Latest invoices" view.
+
+---
+
+## Session 39 notes (older)
+
+_(This was the session 39 start block.)_
 
 _Written Fri 27 Nov 2026, end of session 38. Owner: Sumit; Jasmeet Singh (he/him) may be typing. Rules: **push only on
 "push"; short replies in plain words.** Never print secret / PIN values; never write test data to cardEvents._

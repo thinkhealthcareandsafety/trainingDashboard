@@ -51,3 +51,21 @@ test("logo words apart and an email read with ® for @ still make the company an
   const g = parseCard("SHIV KOLI\na FIRE\nEl www.armorfire.in Ces\nEJ pnsales1®armorfire.co.in i ARMOR");
   assert.deepEqual([g.company, g.email], ["Armor Fire", "pnsales1@armorfire.co.in"]);
 });
+
+test("FSAI (a real card, 28 Nov): company line ends in a website, phone digits aren't a PIN, a list of branch cities isn't the address", () => {
+  const g = parseCard(`Anupkumar Mhatre
+Vice Chair. - Chapter Events & Programs
++91 836 957 2050
+anup@pts-pl.com
+Fire and Security Association of India www. fsai.in
+* Ahmedabad * Amaravathi ® Bengaluru ® Bhubaneswar
+*Central Gujarat « Chandigarh ¢ Chennai « Coimbatore Delhi
+*Goa » Hyderabad « Kochi ¢ Kolkata e Lucknow ¢ MadhyaPradesh
+* Mumbai « Nagpur ¢ Nashik Pune Jaipur ¢ SouthGujarat
+Tirupur » Visakhapatnam ¢ UAE
+*Goa » Hyderabad e Kochi e Kolkata e Lucknow ¢ MadhyaPradesh
+Tirupur Visakhapatnam e UAE`);
+  assert.deepEqual([g.company, g.firstName, g.lastName, g.designation], ["Fire and Security Association of India", "Anupkumar", "Mhatre", "Vice Chair. - Chapter Events & Programs"]);
+  assert.deepEqual([g.phone, g.email, g.website], ["+91 8369572050", "anup@pts-pl.com", "www.fsai.in"]);
+  assert.deepEqual([g.zip, g.city, g.state, g.street], [undefined, undefined, undefined, undefined]);
+});
