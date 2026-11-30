@@ -31,6 +31,10 @@ const ID = /^po_[a-z0-9]{6,20}$/;
 const ZID = /^\d{6,25}$/;
 const json = (b: unknown, status = 200) => Response.json(b, { status });
 const may = (m: { id: string; name: string }) => canConvertInvoices(m) || isLogisticsUser(m.name);
+// The order list is heavy to build (hundreds of orders, stock, SureShip): kept a minute per server instance (30 Nov,
+// Vercel CPU time), dropped on any change made here.
+let listCache: { key: string; at: number; body: Record<string, unknown> } | null = null;
+const LIST_MS = 60_000;
 
 export async function GET(request: Request) {
   const me = await signedInMember(request);
@@ -66,11 +70,15 @@ export async function GET(request: Request) {
       if (!ID.test(qid)) return json({ error: "Unknown PO" }, 400);
       return json({ quotes: await quotesFor(qid) });
     }
+    const key = q.get("hidden") === "1" ? "hidden" : "list";
+    if (listCache && listCache.key === key && Date.now() - listCache.at < LIST_MS) return json({ ...listCache.body, canMake: canConvertInvoices(me), sureship: { ...(listCache.body.sureship as object), canConnect: isAdmin(me) } });
     let mailError: string | undefined;
-    if (q.get("look") !== "0") await checkPoMail(false).catch((e) => { mailError = e instanceof Error ? e.message : String(e); });
+    if (q.get("look") !== "0") await checkPoMail(false).then((r) => { if (r.added) listCache = null; }).catch((e) => { mailError = e instanceof Error ? e.message : String(e); });
     const [pos, mail] = await Promise.all([poList(q.get("hidden") === "1"), mailState()]);
     const sureship = { ...(await sureshipInfo()), url: SURESHIP_URL, canConnect: isAdmin(me) };
-    return json({ pos, mail: { ...mail, ...(mailError ? { error: mailError } : {}) }, sureship, canMake: canConvertInvoices(me) });
+    const body = { pos, mail: { ...mail, ...(mailError ? { error: mailError } : {}) }, sureship };
+    if (!mailError) listCache = { key, at: Date.now(), body };
+    return json({ ...body, canMake: canConvertInvoices(me) });
   } catch (e) {
     return json({ error: e instanceof Error ? e.message : "Couldn't load" }, 502);
   }
@@ -80,6 +88,7 @@ export async function POST(request: Request) {
   const me = await signedInMember(request);
   if (!me) return unauthorized();
   if (!may(me)) return json({ error: "Not for your account" }, 403);
+  listCache = null; // whatever changes, the next list is built fresh
   const maker = canConvertInvoices(me);
   try {
     if ((request.headers.get("content-type") ?? "").includes("multipart/form-data")) {

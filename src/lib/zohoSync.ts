@@ -64,10 +64,11 @@ export function lastSlot(hours: number[], now = Date.now()): number {
 /** An automatic sync is due when a scheduled hour has passed since the last successful sync. */
 export const scheduledSyncDue = (syncedAt?: string, now = Date.now()) => lastSlot(SYNC_HOURS, now) > (syncedAt ? new Date(syncedAt).getTime() : 0);
 
-/* ---------------- Live sync: every 5 minutes, paced to the daily limit ---------------- */
+/* ---------------- Live sync: every 10 minutes, paced to the daily limit ---------------- */
 
 // Owner, 26 Nov (the host paused the site for server time): tabs still ask each minute, the server syncs at most every 5.
-export const LIVE_EVERY_MS = 5 * 60_000;
+// 30 Nov: every 10 — Vercel's 4 h of CPU a month was running out in ~3½ weeks ("Sync now" still syncs at once).
+export const LIVE_EVERY_MS = 10 * 60_000;
 const DAY_START = 9, DAY_END = 20; // 9 am–8 pm IST
 const WINDOW_MIN = (DAY_END - DAY_START) * 60;
 const MORNING = 400; // calls allowed straight away: the 9 am full check and the first syncs never wait
