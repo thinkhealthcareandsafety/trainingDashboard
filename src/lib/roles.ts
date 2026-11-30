@@ -87,6 +87,9 @@ export const canPairDscSigner = (m: Who) => isAdmin(m) || firstName(m) === "sumi
 /** The Follow-ups page: the page, with at least one board. */
 export const hasFollowUps = (m: Who) => canSee(m, "followups") && boardsFor(m).length > 0;
 
+/** Shikha's own star on the quotations she emailed from her login (owner, 30 Nov): her login only, not Admin. */
+export const isShikha = (m: Who) => m.id !== "admin" && firstName(m) === "shikha";
+
 /** The margin report (owner, 25 Nov): Sumit, Ashish, Shikha, Nikita and the Admin login; nobody else, Jasmeet included. */
 export const canSeeMargin = (m: Who) => m.id === "admin" || ["sumit", "ashish", "shikha", "nikita"].includes(firstName(m));
 

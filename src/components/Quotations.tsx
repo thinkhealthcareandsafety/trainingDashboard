@@ -27,7 +27,7 @@ import { QuoteStory } from "./QuoteStory";
  * stock and GST per item, editable descriptions, the totals as Zoho works them out, notes and terms.
  */
 
-type Last = { id?: string; date: string; number: string; amount: number; status: string };
+type Last = { id?: string; date: string; number: string; amount: number; status: string; /** Shikha only: she emailed it from her login. */ mine?: boolean };
 type Customer = { id: string; name: string; email: string | null; phone: string | null; sector: string | null; type: string | null; lastQuote: Last | null; lastInvoice: string | null };
 type ListRes = { connected: { connectedAt: string; connectedBy: string; newCustomers: boolean } | null; scopes: string; states: [string, string][]; admin: boolean; live: boolean; customerTypes: string[]; customerSectors: string[]; total: number; page: number; pageSize: number; sectors: string[]; types: string[]; customers: Customer[]; error?: string };
 type Item = { id: string; active?: boolean; name: string; group: string | null; rate: number | null; gst: number | null; unit: string | null; stock: string | null; service: boolean; onHand: number | null; category: string | null; image: boolean | null; demand?: number; brochure?: string | null };
@@ -196,7 +196,7 @@ export function Quotations() {
             {res?.customers.map((c) => (
               <tr key={c.id} className={`hover:bg-surface-2/60 ${res.connected ? "cursor-pointer" : ""}`} onClick={(e) => { if (!res.connected || (e.target as Element).closest("a, button, input")) return; if (c.lastQuote?.id) setViewing({ c, id: c.lastQuote.id }); else if (!viewOnly) setQuoting({ c, fresh: false }); }}>
                 <td className="px-4 py-2.5">
-                  <div className="font-medium text-ink">{c.name}</div>
+                  <div className="font-medium text-ink">{c.lastQuote?.mine && <span className="mr-1 text-[12px] text-amber-500 lg:hidden" title="You emailed this quotation" aria-label="You emailed this quotation">★</span>}{c.name}</div>
                   <div className="text-[13px] text-muted">{[c.type, c.sector].filter(Boolean).join(" · ") || "—"}</div>
                 </td>
                 <td className="hidden px-4 py-2.5 md:table-cell">
@@ -204,7 +204,7 @@ export function Quotations() {
                   <div className="num text-[13px] text-muted">{c.phone ?? ""}</div>
                 </td>
                 <td className="hidden px-4 py-2.5 lg:table-cell">
-                  {c.lastQuote ? <><div className="flex flex-wrap items-center gap-x-1.5 text-ink-2"><span><span className="num">{inr(c.lastQuote.amount)}</span> · {c.lastQuote.number}</span><StatusChip status={c.lastQuote.status} /></div><div className="text-[13px] text-muted">{fmtDay(c.lastQuote.date)} · {ago(c.lastQuote.date)}</div></> : <span className="text-faint">never</span>}
+                  {c.lastQuote ? <><div className="flex flex-wrap items-center gap-x-1.5 text-ink-2"><span>{c.lastQuote.mine && <span className="mr-1 text-[12px] text-amber-500" title="You emailed this quotation" aria-label="You emailed this quotation">★</span>}<span className="num">{inr(c.lastQuote.amount)}</span> · {c.lastQuote.number}</span><StatusChip status={c.lastQuote.status} /></div><div className="text-[13px] text-muted">{fmtDay(c.lastQuote.date)} · {ago(c.lastQuote.date)}</div></> : <span className="text-faint">never</span>}
                 </td>
                 <td className="hidden px-4 py-2.5 text-ink-2 xl:table-cell">{c.lastInvoice ? <>{fmtDay(c.lastInvoice)}<div className="text-[13px] text-muted">{ago(c.lastInvoice)}</div></> : <span className="text-faint">never</span>}</td>
                 <td className="px-4 py-2.5 text-right">
@@ -1744,7 +1744,7 @@ function ConnectBooks({ scopes, onClose, workdrive = false }: { scopes: string; 
 type QuoteViewData = {
   id: string; number: string; date: string; expiry: string | null; status: string; total: number; reference: string | null; salesperson: string | null; url: string;
   lines: { name: string; qty: number; rate: number; gst: number | null; total: number }[];
-  emails: { at: string; by: string; to: string[]; cc: string[]; subject: string; attachments: string[]; coordinator: string | null }[];
+  emails: { at: string; by: string; to: string[]; cc: string[]; subject: string; attachments: string[]; coordinator: string | null; mine?: boolean; body?: string | null }[];
   history: { text: string; by: string | null; when: string }[];
   coordinator: { name: string; email: string; phone: string } | null;
   training: boolean;
@@ -1753,6 +1753,7 @@ type QuoteViewData = {
 function QuoteView({ customer, id, viewOnly = false, onClose, onNew }: { customer: Customer; id: string; viewOnly?: boolean; onClose: () => void; onNew: (mode: "copy" | "revise" | "fresh") => void }) {
   const [q, setQ] = useState<QuoteViewData | null>(null);
   const [choosing, setChoosing] = useState(false);
+  const [mail, setMail] = useState(false); // Shikha's Check mail (owner, 30 Nov)
   const loadView = () => fetch(`/api/quotations?view=${id}`).then((r) => r.json()).then((j: QuoteViewData & { gone?: boolean }) => setQ((had) => (j.gone ? j : had && !had.error && j.error ? had : j))).catch(() => setQ((had) => had ?? ({ error: "Couldn't reach the server" } as QuoteViewData)));
   useEffect(() => { loadView(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   useLive(loadView, ["work", "zoho"]); // live refresh (owner, 13 Nov): sent / accepted / converted shows as it happens
@@ -1805,7 +1806,7 @@ function QuoteView({ customer, id, viewOnly = false, onClose, onNew }: { custome
               {draft && <p className="mt-1.5 text-[14px] text-muted">It&apos;s a draft in Zoho Books.{!viewOnly && " Edit it to check the items, then save and email it."}</p>}
               {q.emails.map((m, i) => (
                 <div key={i} className="mt-3 rounded-xl border border-line bg-surface p-3 text-[14px]">
-                  <div className="flex flex-wrap items-baseline justify-between gap-x-3"><b className="text-ink">{m.subject}</b><span className="text-[13px] text-muted">{when(m.at)} · {m.by}</span></div>
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3"><b className="text-ink">{m.mine && <span className="mr-1 text-[12px] text-amber-500" title="You sent this email" aria-label="You sent this email">★</span>}{m.subject}</b><span className="text-[13px] text-muted">{when(m.at)} · {m.by}</span></div>
                   <dl className="mt-2 grid grid-cols-[5.5rem_1fr] gap-x-2 gap-y-1 text-[13.5px]">
                     <dt className="text-muted">To</dt><dd className="break-all text-ink-2">{m.to.join(", ")}</dd>
                     {m.cc.length > 0 && <><dt className="text-muted">Cc</dt><dd className="break-all text-ink-2">{m.cc.join(", ")}</dd></>}
@@ -1821,9 +1822,28 @@ function QuoteView({ customer, id, viewOnly = false, onClose, onNew }: { custome
           <div className="sticky bottom-0 -mx-6 -mb-6 flex flex-wrap items-center gap-2 border-t border-line bg-surface px-6 py-4">
             <a className={btn.ghost} href={`/api/quotations?${new URLSearchParams({ pdf: q.id, name: q.number })}`} download>⬇ Download PDF</a>
             <a className={btn.ghost} href={q.url} target="_blank" rel="noreferrer">Open in Zoho Books</a>
+            {q.emails.some((m) => m.mine) && <button className={btn.ghost} onClick={() => setMail(true)}>Check mail</button>}
             {draft && !viewOnly && <button className={btn.ghost} onClick={() => onNew("revise")}>Edit draft and email…</button>}
             {!viewOnly && <button className={`${btn.primary} ml-auto`} onClick={() => setChoosing(true)}>New quotation for this customer</button>}
           </div>
+          {/* Check mail (owner, 30 Nov): the emails Shikha sent on this quotation, as they went. */}
+          <Modal open={mail} onClose={() => setMail(false)} title={`Your email${q.emails.filter((m) => m.mine).length > 1 ? "s" : ""} for ${q.number}`} size="xl">
+            <div className="space-y-4">
+              {q.emails.filter((m) => m.mine).map((m, i) => (
+                <div key={i} className="rounded-xl border border-line bg-surface p-3 text-[14px]">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3"><b className="text-ink">{m.subject}</b><span className="text-[13px] text-muted">{when(m.at)}</span></div>
+                  <dl className="mt-2 grid grid-cols-[5.5rem_1fr] gap-x-2 gap-y-1 text-[13.5px]">
+                    <dt className="text-muted">To</dt><dd className="break-all text-ink-2">{m.to.join(", ")}</dd>
+                    {m.cc.length > 0 && <><dt className="text-muted">Cc</dt><dd className="break-all text-ink-2">{m.cc.join(", ")}</dd></>}
+                    <dt className="text-muted">Attached</dt><dd className="text-ink-2">{m.attachments.join(", ")}</dd>
+                  </dl>
+                  {m.body
+                    ? <iframe title={m.subject} sandbox="" srcDoc={`<!doctype html><meta charset="utf-8"><body style="font:14px/1.5 system-ui,sans-serif;margin:12px;color:#222;background:#fff">${m.body}${m.coordinator ? "<p style='color:#777'>(+ the coordinator's Training Manager login)</p>" : ""}</body>`} className="mt-3 h-[50vh] w-full rounded-lg border border-line bg-white" />
+                    : <p className="mt-3 text-[13.5px] text-muted">The text of emails sent before 30 Nov wasn&apos;t kept, only who it went to.</p>}
+                </div>
+              ))}
+            </div>
+          </Modal>
           {/* The three kinds of new quotation (owner, 11 Nov): a pop-up in the middle of the screen, over the quotation. */}
           <Modal open={choosing} onClose={() => setChoosing(false)} title={`New quotation for ${customer.name}`}>
             <div className="space-y-2">

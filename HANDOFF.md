@@ -1,6 +1,58 @@
 # Handoff — ThinkHealth Training Dashboard
 
-## Start of the next session (40) — read this block first
+## Start of the next session (41) — read this block first
+
+_Written Mon 30 Nov 2026, end of session 40. Owner: Sumit; Jasmeet Singh (he/him) may be typing. Rules:
+**push only on "push"; short replies in plain words.** Never print secret / PIN / password values; never write test data
+to cardEvents. Repo is public: no customer data or credentials in code or tests (made-up test data only)._
+
+**Where things stand (all pushed, last `dbbc5b6`):**
+- Live: work.thinkhealth.in (Vercel project **training-dashboard**). The spare `training-dashboard-n5zt` was DELETED by the
+  owner. Ignore failed statuses from the old blocked `-xfwl` account. After a push, tell the owner to **Ctrl+Shift+R**.
+- **Vercel CPU (Fluid Active CPU, 4 h/month on the free plan)** was running ~12–13 min per working day (would run out in
+  ~3½ weeks; the old account got blocked for this). Cut on 30 Nov: live Zoho sync every **10 min** (was 5;
+  `LIVE_EVERY_MS` in `zohoSync.ts`), background tabs don't send the sync heartbeat (`AppShell.tsx`), Logistics order list
+  cached 1 min (`api/logistics-po` `listCache`). Owner to re-check the chart in 2–3 days; target ≤ ~8 min/working day.
+  Keep new features light on server CPU (cache, don't rebuild big lists per request).
+- Repo still PUBLIC on GitHub — remind the owner to make it private.
+
+**Session 40 built (details in "Session 40 notes" below):**
+1. Card scanner: FSAI card fixed (`cardScan.ts` + test). Invoice Converter: × to remove other attachments / PI files,
+   same-name files not attached twice. Sprints edit box no longer reset by the 30 s refresh. Fulfillment: generating
+   certificates from Training Completed skips the gratitude step. Screen-fit fixes (laptops / phones).
+2. **Logistics Follow-ups** (Inventory, `/logistics-follow-ups`, `src/components/logistics/*`, `src/lib/poIntake*.ts`,
+   `src/lib/sureship.ts`, route `/api/logistics-po`). Tabs **Orders | Waiting for PO | Training logistics**.
+   - Orders: POs from **po@thinkhealth.in** (connected 30 Nov, alias mailbox; checked ≤ every 3 min on page open) or
+     "+ Add a PO", plus **every Zoho PI since 1 April** (`importZohoPis`, linked to its quote by reference). 5 tiles
+     (New PO · Packing · Shipping · Needs attention · Delivered), list latest first, order pane = progress strip + one
+     "Next" card + folded Items / Quote & PI / Packing steps + SureShip timeline.
+   - Our steps (strict order): Check stock → Start packing → Create label → Confirm address → Call shipment company.
+     **From "Shipment sent" on, SureShip does everything** (tracking, customer WhatsApp/email, delivery, thank you); we
+     only copy its status and show which customer messages it sent automatically (booked / out for delivery / delivered
+     = our thank you) + receipt.
+   - **SureShip**: thinkhealth-logistics.onrender.com, login saved in kv `sureship` (via the page), shipments read
+     ≤ every 30 min into kv `sureship_ships`.
+   - Waiting for PO: goods quotes since 1 April with no order; "PO received" (file or verbal) starts the order.
+   - **Not yet tried live** (they write to Zoho): Make item, Make quotation, Make PI from this page — first time with
+     the owner watching.
+   - Item reading from PO PDFs is best-effort (~⅔ of old POs); customer guess ignores our own name/address.
+
+**Session 41 (30 Nov), not pushed:** Shikha's star on Quotations — her login only (`isShikha` in roles.ts, not Admin):
+★ on a customer's last quotation when she emailed it from her login (`emailedBy`: `quoteEmailLog.by` = her name, or
+`quotationsSent` byId + sent), ★ on her emails in the quote view, and **Check mail** next to Open in Zoho Books = popup
+with her emails as sent. The message text is now kept in `quoteEmailLog.body` (from 30 Nov; never the coordinator's
+login box, which has a password) and only sent back to whoever sent it.
+
+**Next:** the owner has a **new task** — start there. Open items if asked:
+1. Watch Vercel CPU after 2–3 days; if still high, look at the heaviest routes (sync, pipeline, overview).
+2. First real Make PI / Make quotation from Logistics Follow-ups with the owner.
+3. Card scanner: more photos in `D:\download\Shared Office Download Folder\Jasmeet\cards` → fix `cardScan.ts` + a test each.
+
+---
+
+## Session 40 notes (older)
+
+_(This was the session 40 start block, then its notes.)_
 
 _Written Mon 30 Nov 2026, end of session 39 (27–28 Nov). Owner: Sumit; Jasmeet Singh (he/him) may be typing. Rules:
 **push only on "push"; short replies in plain words.** Never print secret / PIN values; never write test data to cardEvents._

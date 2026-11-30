@@ -3,7 +3,7 @@ import { withBump } from "@/lib/changes";
 import { deletedIds, forgetZohoDoc, goneInZoho } from "@/lib/writeThrough";
 import { docsGone } from "@/lib/portalCleanup";
 import { db } from "@/lib/db";
-import { canQuote, canSee, isAdmin } from "@/lib/roles";
+import { canQuote, canSee, isAdmin, isShikha } from "@/lib/roles";
 import { readAll } from "@/lib/cachedRead";
 import { copyTables } from "@/lib/analytics/source";
 import { day, demandByItem, money, nameKey, onHandByItem } from "@/lib/analytics/build";
@@ -62,6 +62,16 @@ const daysSince = (ymd: string) => Math.round((Date.parse(istToday()) - Date.par
 
 type Sent = { _id: string; number: string; customerId: string; customerName: string; total: number; sent: boolean; status: string; by: string; byId: string; at: string; lines: number };
 const sentCol = async () => (await db()).collection<Sent>("quotationsSent");
+
+/** The quotations this person emailed from their own login (the email log, plus ones made and sent in one go). Small reads, only for Shikha's star. */
+async function emailedBy(me: { id: string; name: string }): Promise<Set<string>> {
+  const d = await db();
+  const [logged, made] = await Promise.all([
+    d.collection<EmailRecord>("quoteEmailLog").distinct("estimateId", { by: me.name }),
+    d.collection<Sent>("quotationsSent").distinct("_id", { byId: me.id, sent: true }),
+  ]);
+  return new Set([...logged, ...made].map(String));
+}
 
 type Last = { id?: string; date: string; number: string; amount: number; status: string };
 type History = { quote?: Last; invoice?: string };
@@ -334,7 +344,11 @@ export async function GET(request: Request) {
     if (viewId) {
       if (!/^\d+$/.test(viewId)) return Response.json({ error: "Unknown quotation" }, { status: 400 });
       try {
-        return Response.json(await quotationView(viewId));
+        const v = await quotationView(viewId);
+        // Shikha's star on the emails she sent herself (owner, 30 Nov).
+        // The text only goes to whoever sent it (Shikha's Check mail); nobody else gets it.
+        if ("emails" in v && v.emails) return Response.json({ ...v, emails: v.emails.map(({ body, ...m }) => (isShikha(me) && m.by === me.name ? { ...m, mine: true, body } : m)) });
+        return Response.json(v);
       } catch (e) {
         if (!goneInZoho(e)) throw e;
         // Deleted in Zoho (owner, 13 Nov): out of our copies and the coordinator's portal now, and off this list.
@@ -395,7 +409,7 @@ export async function GET(request: Request) {
 
     // The list: search, filters, sort, one page.
     const [{ docs: all }, h, z, info, status] = await Promise.all([readAll<ZohoLead>("zohoCustomers"), histories(), zohoLatest(), quotesInfo(), freshQuoteStatus().catch(() => new Map<string, string>())]);
-    const mine = await recentSent(z?.quotes);
+    const [mine, starred] = await Promise.all([recentSent(z?.quotes), isShikha(me) ? emailedBy(me) : Promise.resolve(null)]);
     const docs = all.filter((c) => !goneFrom(z?.customers, c.contactId, c.createdAt));
     const text = nameKey(q.get("q") ?? "");
     const words = (q.get("q") ?? "").toLowerCase().trim();
@@ -431,7 +445,7 @@ export async function GET(request: Request) {
       total: withLast.length, page, pageSize: PAGE, sectors: count("sector"), types: count("type"),
       customers: withLast.slice(page * PAGE, page * PAGE + PAGE).map(({ c, quote, invoice }) => ({
         id: c.contactId, name: c.name, email: c.email ?? null, phone: c.mobile ?? c.phone ?? null, sector: c.sector ?? null, type: c.type ?? null,
-        lastQuote: quote ? { ...quote, status: status.get(quote.number) || quote.status } : null, lastInvoice: invoice,
+        lastQuote: quote ? { ...quote, status: status.get(quote.number) || quote.status, ...(starred && quote.id && starred.has(quote.id) ? { mine: true } : {}) } : null, lastInvoice: invoice,
       })),
     });
   } catch (e) {
@@ -675,7 +689,7 @@ async function sendEmail(form: FormData | null, by: string): Promise<Response> {
     await emailQuote(id, { to, cc, subject, body: box ? `${body}${box.html}` : body, fileName: str("fileName", 120) || undefined, files });
     if (box) await markLoginSent(id).catch((e) => console.error("[quotations] couldn't note the login as sent:", e));
     await (await db()).collection<EmailRecord>("quoteEmailLog").insertOne({
-      estimateId: id, at: new Date().toISOString(), by, to, cc, subject,
+      estimateId: id, at: new Date().toISOString(), by, to, cc, subject, body,
       attachments: [str("fileName", 120) || "the quotation PDF", ...files.map((f) => f.name)],
       ...(coordinator ? { coordinator: [coordinator.firstName, coordinator.lastName].filter(Boolean).join(" ") } : {}),
     }).catch((e) => console.error("[quotations] couldn't keep the email's details:", e));
@@ -860,7 +874,7 @@ export async function PUT(request: Request) {
 
 /* ---------------- One quotation's view (owner, 11 Nov) ---------------- */
 
-type EmailRecord = { estimateId: string; at: string; by: string; to: string[]; cc: string[]; subject: string; attachments: string[]; coordinator?: string };
+type EmailRecord = { estimateId: string; at: string; by: string; to: string[]; cc: string[]; subject: string; attachments: string[]; coordinator?: string; /** The message as typed (from 30 Nov, for Check mail) — never the coordinator's login box, which holds a password. */ body?: string };
 type ZLine = { item_id?: unknown; name?: string; quantity?: unknown; rate?: unknown; tax_percentage?: unknown; item_total?: unknown };
 type ZComment = { description?: string; commented_by?: string; date?: string; time?: string; date_description?: string };
 
@@ -884,7 +898,7 @@ async function quotationView(id: string) {
     total: Number(e.total) || 0, reference: (e.reference_number as string) || null, salesperson: (e.salesperson_name as string) || null,
     customerId: String(e.customer_id ?? ""), customer: String(e.customer_name ?? ""), url: zohoLink(id),
     lines: (e.line_items ?? []).map((l) => ({ name: String(l.name ?? "").replace(/\s*\(I\)\s*/gi, " ").trim(), qty: Number(l.quantity) || 0, rate: Number(l.rate) || 0, gst: n(l.tax_percentage), total: Number(l.item_total) || 0 })),
-    emails: emails.map(({ at, by, to, cc, subject, attachments, coordinator }) => ({ at, by, to, cc, subject, attachments, coordinator: coordinator ?? null })),
+    emails: emails.map(({ at, by, to, cc, subject, attachments, coordinator, body }) => ({ at, by, to, cc, subject, attachments, coordinator: coordinator ?? null, body: body ?? null })),
     history: history.map((c) => ({ text: String(c.description ?? "").trim(), by: c.commented_by ?? null, when: [c.date_description || c.date, c.time].filter(Boolean).join(" ") })).filter((c) => c.text),
     coordinator: portal?.coordinator ?? null,
     rejection: portal?.rejected ? { at: portal.rejected.at, reason: portal.rejected.reason } : null,
