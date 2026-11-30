@@ -569,11 +569,12 @@ export function MemberPill() {
   );
 }
 
-export function PageHeader({ title, sub, actions, titleAside }: { title: string; sub?: string; actions?: React.ReactNode; titleAside?: React.ReactNode }) {
+/** `compact`: a small title, no space under it (pages whose work fills the screen — owner, 30 Nov: "do we need this big heading"). */
+export function PageHeader({ title, sub, actions, titleAside, compact = false }: { title: string; sub?: string; actions?: React.ReactNode; titleAside?: React.ReactNode; compact?: boolean }) {
   return (
-    <div className="mb-5 flex flex-wrap items-end justify-between gap-3 sm:mb-8 sm:gap-4">
+    <div className={compact ? "mb-3 flex flex-wrap items-center justify-between gap-3" : "mb-5 flex flex-wrap items-end justify-between gap-3 sm:mb-8 sm:gap-4"}>
       <div className="min-w-0">
-        <h1 className="flex items-center gap-2.5 text-[24px] font-semibold leading-tight tracking-[-0.03em] sm:text-[30px]">{title}{titleAside}</h1>
+        <h1 className={compact ? "flex items-center gap-2.5 text-[18px] font-semibold leading-tight tracking-[-0.02em]" : "flex items-center gap-2.5 text-[24px] font-semibold leading-tight tracking-[-0.03em] sm:text-[30px]"}>{title}{titleAside}</h1>
         {sub && <p className="mt-1 max-w-2xl text-[13.5px] text-muted sm:mt-1.5 sm:text-[14px]">{sub}</p>}
       </div>
       <div className="flex flex-wrap items-center gap-2">

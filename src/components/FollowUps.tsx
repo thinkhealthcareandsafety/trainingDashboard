@@ -742,7 +742,7 @@ function ClearLogs({ member, cards, boardName }: { member: Member; cards: Map<st
 
 /* ---------------- Board ---------------- */
 
-function Board({ member, onSignOut, initialQuery, initialOpen, only }: { member: Member; onSignOut: () => void; initialQuery: string; initialOpen?: string | null; only?: BoardKind }) {
+function Board({ member, onSignOut, initialQuery, initialOpen, only, tabs }: { member: Member; onSignOut: () => void; initialQuery: string; initialOpen?: string | null; only?: BoardKind; tabs?: React.ReactNode }) {
   const { cardEvents, recordCardEvents } = useStore();
   const pipeline = usePipeline();
   const { data } = pipeline;
@@ -896,7 +896,8 @@ function Board({ member, onSignOut, initialQuery, initialOpen, only }: { member:
 
   return (
     <div ref={pageRef} className="fu-page" style={colH ? ({ "--fu-col-h": `${colH}px` } as React.CSSProperties) : undefined}>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+      {/* One board on another page: no title or count line (the columns carry the counts); tabs and Clear logs go in the toolbar. */}
+      {!only && <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           {!only && <h1 className="text-[20px] font-semibold leading-tight tracking-tight">{aedMode ? "AedSmartx Training" : fulfilMode ? "Fulfillment" : logiMode ? "Logistics" : fireMode ? "Fire Safety" : salesMode ? "Sales" : "Follow-ups"}</h1>}
           <p className="text-[12.5px] text-muted">
@@ -939,9 +940,10 @@ function Board({ member, onSignOut, initialQuery, initialOpen, only }: { member:
           </span>
           </span>
         </div>
-      </div>
+      </div>}
       <div className="card overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
+          {tabs}
           <div className="relative w-full sm:w-72">
             <svg viewBox="0 0 20 20" className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-faint" fill="none" stroke="currentColor" strokeWidth="1.6"><circle cx="9" cy="9" r="5.5" /><path d="M13.5 13.5 17 17" strokeLinecap="round" /></svg>
             <input className={`${inputCls} !h-9 pl-8 text-[13px]`} placeholder="Search name, alias, phone, email, quote no." value={q} onChange={(e) => setQ(e.target.value)} />
@@ -972,6 +974,7 @@ function Board({ member, onSignOut, initialQuery, initialOpen, only }: { member:
           <div className="ml-auto flex min-w-0 max-w-full items-center gap-2 text-[12px] text-muted">
             {/* Sync now, last and next sync live in the sidebar (every page); the board only flags a problem. */}
             {sync?.error && <span className="text-high">Zoho sync issue: {sync.error}</span>}
+            {only && isAdmin(member) && <ClearLogs member={member} boardName={BOARD_LABEL[boardKind]} cards={(aedMode ? aedBoard?.cards : fulfilMode ? fulBoard?.cards : logiMode ? logiBoard?.cards : salesMode ? salesBoard?.cards : undefined) ?? board.cards} />}
             <span className="inline-flex items-center gap-1">
               <SlideButton dir="left" disabled={overdueMode || offset === 0} onClick={() => move(-1)} />
               <SlideButton dir="right" disabled={overdueMode || offset >= maxOffset} onClick={() => move(1)} />
@@ -1046,10 +1049,10 @@ function Board({ member, onSignOut, initialQuery, initialOpen, only }: { member:
 
 /* ---------------- Page: pick a member first, every time Follow-ups opens ---------------- */
 
-export function FollowUpBoard({ initialQuery = "", initialOpen, only }: { initialQuery?: string; initialOpen?: string | null; only?: BoardKind }) {
+export function FollowUpBoard({ initialQuery = "", initialOpen, only, tabs }: { initialQuery?: string; initialOpen?: string | null; only?: BoardKind; tabs?: React.ReactNode }) {
   // The app shell shows the sign-in screen until someone is signed in.
   const { member, signOut } = useSession();
   if (!member) return null;
   if (only && !boardsFor(member).includes(only)) return null;
-  return <Board member={member} onSignOut={signOut} initialQuery={initialQuery} initialOpen={initialOpen} only={only} />;
+  return <Board member={member} onSignOut={signOut} initialQuery={initialQuery} initialOpen={initialOpen} only={only} tabs={tabs} />;
 }
