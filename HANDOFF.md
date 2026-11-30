@@ -41,7 +41,9 @@ to cardEvents. Repo is public: no customer data or credentials in code or tests 
 ★ on a customer's last quotation when she emailed it from her login (`emailedBy`: `quoteEmailLog.by` = her name, or
 `quotationsSent` byId + sent), ★ on her emails in the quote view, and **Check mail** next to Open in Zoho Books = popup
 with her emails as sent. The message text is now kept in `quoteEmailLog.body` (from 30 Nov; never the coordinator's
-login box, which has a password) and only sent back to whoever sent it.
+login box, which has a password) and only sent back to whoever sent it. (Pushed `e723c48`.)
+- Logistics: an order whose PO gave no item lines takes the **picked quotation's items** (`fromQuote` in
+  `poIntakeServer.ts`: on pickQuote, and `fillFromQuotes` in poList for ones already picked; Items stay folded).
 
 **Next:** the owner has a **new task** — start there. Open items if asked:
 1. Watch Vercel CPU after 2–3 days; if still high, look at the heaviest routes (sync, pipeline, overview).

@@ -332,6 +332,7 @@ export async function importZohoPis(force = false): Promise<number> {
 
 export async function poList(showHidden = false): Promise<PoView[]> {
   await importZohoPis().catch((e) => console.error(`[logistics po] Zoho PIs: ${e instanceof Error ? e.message : e}`));
+  await fillFromQuotes().catch((e) => console.error(`[logistics po] quote items: ${e instanceof Error ? e.message : e}`));
   const [docs, items, stock] = await Promise.all([
     (await pos()).find(showHidden ? {} : { hidden: { $exists: false } }, { projection: { pdf: 0, text: 0 } }).sort({ createdAt: -1 }).limit(3000).toArray(),
     catalogFull(), onHand(),
@@ -405,7 +406,7 @@ export async function startFromQuote(estimateId: string, file: File | null, by: 
   const doc: PoDoc = {
     _id: newId(), source: { kind: "quote", by }, fileName: file ? file.name.slice(0, 200) : `Order on ${row.row.estimate_number}`, size: 0, text: "", look: "no",
     poNumber: "", customerId: String(row.row.customer_id ?? ""), customerName: String(row.row.customer_name ?? ""), customerHow: "picked",
-    lines: ql.filter((l) => l.itemId).map((l, n) => ({ id: `q${n}:${l.itemId}`, text: l.name, qty: l.qty || null, rate: null, itemId: l.itemId, score: 1, picked: true })),
+    lines: fromQuote(ql),
     quote: { id: estimateId, number: String(row.row.estimate_number ?? ""), made: false, sent: String(row.row.status) !== "draft", at, by },
     steps: { received: { at, by } }, createdAt: at,
   };
@@ -598,13 +599,35 @@ export async function quotesFor(id: string): Promise<QuoteHit[]> {
   return rankQuotes(quotes, d.lines.map((l) => l.itemId).filter((x): x is string => Boolean(x)), d.text);
 }
 
+/** The quote's items as the order's lines (no need to type them again). */
+const fromQuote = (ql: QuoteForMatch["lines"]): PoLine[] =>
+  ql.filter((l) => l.itemId).map((l, n) => ({ id: `q${n}:${l.itemId}`, text: l.name, qty: l.qty || null, rate: null, itemId: l.itemId, score: 1, picked: true }));
+
+/**
+ * Orders with a quotation picked but no item lines (nothing could be read off the PO) take the quote's items (owner,
+ * 30 Nov: "a quotation is already made … just drag from quotation"). Only ever touches those few; nothing once filled.
+ */
+async function fillFromQuotes(): Promise<void> {
+  const col = await pos();
+  const empty = await col.find({ "quote.id": { $exists: true }, pi: { $exists: false }, lines: { $size: 0 } }, { projection: { quote: 1 } }).limit(20).toArray();
+  if (!empty.length) return;
+  const rows = new Map((await (await db()).collection<QuoteRow>("salesDocs").find({ _id: { $in: empty.map((d) => `estimates:${d.quote!.id}`) } }).toArray()).map((r) => [r._id, r]));
+  for (const d of empty) {
+    const r = rows.get(`estimates:${d.quote!.id}`);
+    const lines = fromQuote(await quoteLines(d.quote!.id, String(r?.lmt ?? r?.row.last_modified_time ?? "")));
+    if (lines.length) await col.updateOne({ _id: d._id, lines: { $size: 0 } }, { $set: { lines } });
+  }
+}
+
 /** Case 1: this quotation is the one the PO answers. */
 export async function pickQuote(id: string, estimateId: string, by: string): Promise<void> {
   const d = await one(id);
   if (d.pi) throw new Error(`The PI ${d.pi.number} is already made for this PO.`);
   const row = await (await db()).collection<QuoteRow>("salesDocs").findOne({ _id: `estimates:${estimateId}` });
   if (!row || String(row.row.customer_id) !== d.customerId) throw new Error("That quotation isn't this customer's.");
-  await (await pos()).updateOne({ _id: id }, { $set: { quote: { id: estimateId, number: String(row.row.estimate_number ?? ""), made: false, sent: String(row.row.status) !== "draft", at: now(), by } } });
+  // No lines read off the PO: the quote's items fill them.
+  const lines = d.lines.length ? null : fromQuote(await quoteLines(estimateId, String(row.lmt ?? row.row.last_modified_time ?? "")));
+  await (await pos()).updateOne({ _id: id }, { $set: { quote: { id: estimateId, number: String(row.row.estimate_number ?? ""), made: false, sent: String(row.row.status) !== "draft", at: now(), by }, ...(lines?.length ? { lines } : {}) } });
 }
 
 /** Case 2: a quotation made in Zoho Books from the PO's lines (each needs an item); emailed to the customer when `send`. */
