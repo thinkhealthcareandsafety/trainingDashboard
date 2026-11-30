@@ -154,7 +154,8 @@ function Chip({ it, known, today, onOpen, draggable }: { it: Item; known: Set<st
         {late && <span className="size-1.5 shrink-0 rounded-full bg-high" aria-label="Mark completed" />}
         {colours.length > 1 && <span className="ml-auto flex shrink-0 gap-0.5">{colours.slice(1, 4).map((x, i) => <span key={i} className="size-1.5 rounded-full" style={{ background: x }} />)}</span>}
       </span>
-      <span className="block truncate text-muted">{line2}</span>
+      {/* Short laptop screens (1280×720, 1366×768): the month cells are too low for a 2nd line, which showed cut in half. */}
+      <span className="block truncate text-muted lg:[@media(max-height:800px)]:hidden">{line2}</span>
     </button>
   );
 }

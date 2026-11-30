@@ -100,7 +100,7 @@ export function TrainingManagement() {
         {lost > 0 && <span className="inline-flex items-center gap-1.5 rounded-full bg-high-bg px-2.5 py-1 text-[12.5px] font-semibold text-high"><span className="size-2 rounded-full bg-high" />{lost} rejected</span>}
       </div>
       <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-        <div className="hidden grid-cols-[1.3fr_0.8fr_1.5fr_0.5fr_0.7fr_0.9fr] gap-3 border-b border-line px-4 py-1.5 text-[12px] font-medium uppercase tracking-wide text-faint md:grid" role="row">
+        <div className="hidden grid-cols-[minmax(0,1.3fr)_minmax(150px,0.8fr)_minmax(0,1.5fr)_minmax(0,0.5fr)_minmax(0,0.7fr)_minmax(0,0.9fr)] gap-3 border-b border-line px-4 py-1.5 text-[12px] font-medium uppercase tracking-wide text-faint md:grid" role="row">
           {(Object.keys(SORTS) as TrainingSortKey[]).map((k) => {
             const on = sort?.key === k;
             return (
@@ -116,9 +116,9 @@ export function TrainingManagement() {
         {quotes && !shown.length && <p className="p-6 text-center text-[14px] text-muted">{quotes.length ? "Nothing matches that search." : "No training-only quotes yet."}</p>}
         {shown.map((x) => (
           <button key={x.id} type="button" onClick={() => setOpenId(x.id)}
-            className={`grid w-full grid-cols-2 gap-x-3 gap-y-1 border-b border-line px-4 py-3 text-left text-[14px] last:border-b-0 md:grid-cols-[1.3fr_0.8fr_1.5fr_0.5fr_0.7fr_0.9fr] md:items-center ${proposed(x) ? "bg-low-bg/50 shadow-[inset_0_0_0_2px_var(--low),0_0_14px_color-mix(in_srgb,var(--low)_28%,transparent)] hover:bg-low-bg" : rejected(x) ? "bg-high-bg/50 shadow-[inset_0_0_0_2px_var(--high),0_0_14px_color-mix(in_srgb,var(--high)_24%,transparent)] hover:bg-high-bg" : "hover:bg-surface-2"}`}>
+            className={`grid w-full grid-cols-2 gap-x-3 gap-y-1 border-b border-line px-4 py-3 text-left text-[14px] last:border-b-0 md:grid-cols-[minmax(0,1.3fr)_minmax(150px,0.8fr)_minmax(0,1.5fr)_minmax(0,0.5fr)_minmax(0,0.7fr)_minmax(0,0.9fr)] md:items-center ${proposed(x) ? "bg-low-bg/50 shadow-[inset_0_0_0_2px_var(--low),0_0_14px_color-mix(in_srgb,var(--low)_28%,transparent)] hover:bg-low-bg" : rejected(x) ? "bg-high-bg/50 shadow-[inset_0_0_0_2px_var(--high),0_0_14px_color-mix(in_srgb,var(--high)_24%,transparent)] hover:bg-high-bg" : "hover:bg-surface-2"}`}>
             <span className="font-medium text-ink">{x.customer}</span>
-            <span className="text-right text-muted md:text-left">{x.number} · {fmtDate(x.date)}</span>
+            <span className="text-right text-muted md:text-left"><span className="whitespace-nowrap">{x.number}</span> · <span className="whitespace-nowrap">{fmtDate(x.date)}</span></span>
             <span className="col-span-2 text-ink-2 md:col-span-1">{x.lines.map((l) => l.name).join(", ")}</span>
             <span className="text-muted md:text-right"><span className="md:hidden">Expected </span>{x.expected || "—"}</span>
             <span className="text-right text-ink-2">{inr(x.total)}</span>

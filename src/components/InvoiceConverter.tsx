@@ -249,7 +249,7 @@ export function InvoiceConverter() {
                 <button type="button" onClick={() => toggle(c.id)} aria-expanded={isOpen} className="flex w-full items-center gap-4 px-5 py-5 text-left hover:bg-surface-2/50 sm:px-6">
                   <span style={toneOf(c.name)} className="soft-tone hidden size-11 shrink-0 place-items-center rounded-[14px] text-[14px] font-semibold sm:grid" aria-hidden>{c.name.replace(/[^\p{L}\p{N} ]/gu, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase()}</span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[16px] font-semibold text-ink">{c.name}</span>
+                    <span className="block text-[16px] font-semibold leading-snug text-ink sm:truncate">{c.name}</span>
                     <span className="num block text-[13px] text-muted">{c.invoices.length} invoice{c.invoices.length === 1 ? "" : "s"}{c.pis?.length ? ` · ${c.pis.length} PI${c.pis.length === 1 ? "" : "s"}` : ""} · last {day(c.latest)}</span>
                   </span>
                   {c.missing > 0 ? <span className="num inline-flex shrink-0 items-center gap-2 rounded-full bg-medium-bg px-3 py-1.5 text-[12.5px] font-semibold text-ink-2"><span className="size-1.5 rounded-full bg-medium" aria-hidden />{c.missing} to complete</span>
@@ -376,7 +376,7 @@ async function sendPo(id: string, value: string, file?: File | null): Promise<{ 
 function PiBlock({ pi, invoices, sign, onPatch, onPiPatch, customer }: { pi: ConvPi; invoices: ConvInvoice[]; sign?: SignInfo; onPatch: Patch; onPiPatch: (id: string, p: Partial<ConvPi>) => void; customer?: string }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState("");
-  const [busy, setBusy] = useState<"" | "po" | "pdf" | "file">("");
+  const [busy, setBusy] = useState<"" | "po" | "pdf" | "file" | `rm:${string}`>("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [files, setFiles] = useState<{ id: string; name: string }[] | null>(null);
@@ -390,6 +390,17 @@ function PiBlock({ pi, invoices, sign, onPatch, onPiPatch, customer }: { pi: Con
   const readFiles = async () => {
     const r = await fetch(`/api/invoice-converter?piMergeFiles=${pi.id}`, { cache: "no-store" }).then((x) => x.json()).catch(() => ({ error: "Couldn't reach the server" }));
     if (r.error) { setError(r.error); setFiles([]); } else setFiles(r.attachments ?? []);
+  };
+  // Remove one file from the PI in Zoho (owner, 30 Nov).
+  const removeFile = async (f: { id: string; name: string }) => {
+    if (!confirm(`Remove "${f.name}" from ${pi.number} in Zoho?`)) return;
+    setBusy(`rm:${f.id}`); setError("");
+    const r = await fetch("/api/invoice-converter", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "removePiFile", so: pi.id, value: f.id }) })
+      .then((x) => x.json()).catch(() => ({ error: "Couldn't reach the server" }));
+    setBusy("");
+    if (r.error) return setError(`${f.name}: ${r.error}`);
+    setFiles((l) => (l ?? []).filter((x) => x.id !== f.id));
+    if (!r.left) onPiPatch(pi.id, { hasFiles: false });
   };
   const savePo = async () => {
     setBusy("po"); setError(""); setNote("");
@@ -486,7 +497,15 @@ function PiBlock({ pi, invoices, sign, onPatch, onPiPatch, customer }: { pi: Con
           {showFiles && (
             <ul className="mb-1 space-y-0.5">
               {files === null ? <li className="text-[12.5px] text-muted"><Busy text="Reading…" /></li>
-                : files.length ? files.map((f) => <li key={f.id} className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-ink-2" title={f.name}><Mark ok small /><span className="truncate">{f.name}</span></li>)
+                : files.length ? files.map((f) => (
+                  <li key={f.id} className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-ink-2" title={f.name}>
+                    <Mark ok small /><span className="truncate">{f.name}</span>
+                    {busy === `rm:${f.id}` ? <Busy text="" /> : (
+                      <button type="button" onClick={() => removeFile(f)} disabled={Boolean(busy)} aria-label={`Remove ${f.name}`} title="Remove from the PI in Zoho"
+                        className="ml-auto shrink-0 rounded px-1 text-[14px] leading-none text-muted hover:bg-high-bg hover:text-high disabled:opacity-40">×</button>
+                    )}
+                  </li>
+                ))
                 : <li className="text-[12.5px] text-muted">No files on this PI yet.</li>}
             </ul>
           )}

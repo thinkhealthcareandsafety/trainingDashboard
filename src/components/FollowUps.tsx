@@ -967,7 +967,7 @@ function Board({ member, onSignOut, initialQuery, initialOpen }: { member: Membe
             </button>
           )}
           {salesMode && salesBoard && hasFullAccess(member) && <MergeAll cards={salesBoard.cards} member={member} />}
-          <div className="ml-auto flex items-center gap-2 text-[12px] text-muted">
+          <div className="ml-auto flex min-w-0 max-w-full items-center gap-2 text-[12px] text-muted">
             {/* Sync now, last and next sync live in the sidebar (every page); the board only flags a problem. */}
             {sync?.error && <span className="text-high">Zoho sync issue: {sync.error}</span>}
             <span className="inline-flex items-center gap-1">
@@ -975,7 +975,7 @@ function Board({ member, onSignOut, initialQuery, initialOpen }: { member: Membe
               <SlideButton dir="right" disabled={overdueMode || offset >= maxOffset} onClick={() => move(1)} />
             </span>
             {allowed.length > 1 && (
-              <span className="inline-flex items-center gap-1.5">
+              <span className="no-scrollbar inline-flex min-w-0 items-center gap-1.5 overflow-x-auto">
                 <span className="text-[12px] text-muted">Board</span>
                 <Segmented value={boardKind} onChange={switchBoard} options={allowed.map((b) => ({ value: b, label: BOARD_LABEL[b] }))} />
               </span>

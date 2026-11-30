@@ -4,7 +4,7 @@ import { attachExtra, attachFoundPo, attachPdf, attachSigned, mergeAttachments, 
 import { connectSign, signInfo } from "@/lib/zohoSign";
 import { checkAgain, isDue, poFileFor, poLog, poLogFile, savePageText, scanPoFolder } from "@/lib/poFolder";
 import { goodWdId, workdriveOpen } from "@/lib/workdrive";
-import { attachPiPo, attachToPi, attachToPiById, piFiles, piFilesById, piMerged, piPdf, setPiPo } from "@/lib/piFiles";
+import { attachPiPo, attachToPi, attachToPiById, piFiles, piFilesById, piMerged, piPdf, removePiFile, setPiPo } from "@/lib/piFiles";
 import { partsFrom } from "@/lib/invoiceConverterRules";
 import { failJob, finishJob, jobStatus, nextJob, pairSigner, queueJob, signerByKey, signerState } from "@/lib/dscJobs";
 
@@ -192,6 +192,10 @@ export async function POST(request: Request) {
     }
     const b = (await request.json().catch(() => null)) as { action?: string; id?: unknown; value?: unknown; file?: unknown; files?: unknown; text?: unknown; email?: unknown; name?: unknown; code?: unknown; clientId?: unknown; clientSecret?: unknown; with?: unknown; parts?: unknown; so?: unknown } | null;
     const id = String(b?.id ?? "");
+    if (b?.action === "removePiFile") {
+      const so = String(b.so ?? ""), doc = String(b.value ?? "");
+      return ID.test(so) && ID.test(doc) ? json(await removePiFile(so, doc)) : json({ error: "Unknown PI file" }, 400);
+    }
     if (b?.action === "removeExtra") return ID.test(id) ? json(await removeExtra(id, b.name)) : json({ error: "Unknown invoice" }, 400);
     if (b?.action === "signer") return json(await setSigner(me.id, { email: b.email, name: b.name }));
     if (b?.action === "piPo") {

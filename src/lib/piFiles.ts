@@ -130,8 +130,21 @@ export async function attachToPiById(soId: string, file: File): Promise<{ ok: tr
   if (file.size > 10 * 1024 * 1024) throw new Error("The file is over 10 MB.");
   const so = await piById(soId);
   const name = cleanName(file);
+  // Never the same file twice: one already on the PI by this name is kept.
+  if ((await piDocs(so.id)).some((x) => String(x.file_name ?? "") === name)) return { ok: true, pi: so.number, name };
   await putOnPi(so.id, name, new Uint8Array(await file.arrayBuffer()), file.type || "application/octet-stream");
   return { ok: true, pi: so.number, name };
+}
+
+/** Remove one file from a PI in Zoho (owner, 30 Nov: "he can't see the remove option"): DELETE /salesorders/{id}/documents/{doc}. */
+export async function removePiFile(soId: string, docId: string): Promise<{ ok: true; left: number }> {
+  const so = await piById(soId);
+  const docs = await piDocs(so.id);
+  if (!docs.some((x) => String(x.document_id) === docId)) throw new Error("That file isn't on this PI any more. Refresh the page.");
+  await booksApi("DELETE", `/salesorders/${so.id}/documents/${docId}`);
+  const left = docs.length - 1;
+  if (!left) await (await sales()).updateOne({ _id: `salesorders:${so.id}` }, { $set: { "row.has_attachment": false } });
+  return { ok: true, left };
 }
 
 /** The invoices made from this PI (same customer, not void). */

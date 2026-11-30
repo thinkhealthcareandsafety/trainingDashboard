@@ -150,7 +150,7 @@ export function SprintsBoard() {
               onDragOver={(e) => { if (drag) { e.preventDefault(); setOver(c.id); } }}
               onDragLeave={() => setOver((o) => (o === c.id ? null : o))}
               onDrop={(e) => { e.preventDefault(); setOver(null); const card = cols.flatMap((x) => x.cards).find((x) => x.id === drag); setDrag(null); if (card) move(card, c.id); }}
-              className={`flex w-[290px] shrink-0 flex-col rounded-2xl border border-line/70 bg-surface-2/50 transition lg:w-auto lg:min-w-[250px] lg:flex-1 ${over === c.id ? "border-brand bg-brand-soft/40" : ""}`}>
+              className={`flex w-[290px] shrink-0 flex-col rounded-2xl border border-line/70 bg-surface-2/50 transition lg:w-auto lg:min-w-[220px] lg:flex-1 ${over === c.id ? "border-brand bg-brand-soft/40" : ""}`}>
               <header className="flex items-center gap-2 px-3.5 pb-2.5 pt-3">
                 <span className="size-2 shrink-0 rounded-full" style={{ background: c.color }} aria-hidden />
                 <h2 className="min-w-0 truncate text-[13.5px] font-semibold text-ink">{c.name}</h2>

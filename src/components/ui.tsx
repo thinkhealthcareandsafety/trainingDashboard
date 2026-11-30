@@ -131,7 +131,7 @@ export function Segmented<T extends string>({ value, onChange, options, size = "
           role="tab"
           aria-selected={value === o.value}
           onClick={() => onChange(o.value)}
-          className={`rounded-full font-medium transition-all duration-200 ${size === "sm" ? "px-3 py-1 text-xs" : "px-3.5 py-1.5 text-[13px]"} ${
+          className={`whitespace-nowrap rounded-full font-medium transition-all duration-200 ${size === "sm" ? "px-3 py-1 text-xs" : "px-3.5 py-1.5 text-[13px]"} ${
             value === o.value ? "bg-surface text-ink shadow-[0_1px_3px_rgb(0_0_0/0.12)]" : "text-muted hover:text-ink"
           }`}
         >
