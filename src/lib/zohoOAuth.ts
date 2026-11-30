@@ -10,7 +10,7 @@ export const ACCOUNTS = process.env.ZOHO_ACCOUNTS_URL ?? "https://accounts.zoho.
 export async function tokenRequest(params: Record<string, string>) {
   const res = await fetch(`${ACCOUNTS}/oauth/v2/token`, { method: "POST", body: new URLSearchParams(params), cache: "no-store" });
   const json = (await res.json().catch(() => ({}))) as { access_token?: string; refresh_token?: string; expires_in?: number; error?: string };
-  if (!res.ok || !json.access_token) throw new Error(json.error === "invalid_code" ? "That code has expired or was already used — generate a new one" : `Zoho refused the code (${json.error ?? res.status})`);
+  if (!res.ok || !json.access_token) throw new Error(json.error === "invalid_code" ? "Zoho didn't take that code: it expired, was already used, or was made with another Self Client (then fill in that Self Client's Client ID and secret too) — generate a new one" : `Zoho refused the code (${json.error ?? res.status})`);
   return json;
 }
 
