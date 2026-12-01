@@ -31,8 +31,11 @@ const WORD: Record<MPeriod, string> = { day: "Today", week: "This week", month: 
 
 const Lock = () => <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><rect x="4" y="9" width="12" height="8" rx="2.2" /><path d="M6.8 9V6.6a3.2 3.2 0 0 1 6.4 0V9" /></svg>;
 
-export default function MarginReport() {
-  const [open, setOpen] = useState(false);
+/** `open` / `onOpen` from the Overview page, which folds its other section while this one is open (owner, 1 Dec). */
+export default function MarginReport({ open: shown, onOpen }: { open?: boolean; onOpen?: (open: boolean) => void } = {}) {
+  const [own, setOwn] = useState(false);
+  const open = shown ?? own;
+  const setOpen = useCallback((v: boolean) => { setOwn(v); onOpen?.(v); }, [onOpen]);
   useEffect(() => {
     if (!open) return;
     let t = setTimeout(() => setOpen(false), IDLE_MS);
@@ -41,7 +44,7 @@ export default function MarginReport() {
     for (const e of ["pointerdown", "keydown", "scroll"] as const) window.addEventListener(e, again, true);
     document.addEventListener("visibilitychange", hide);
     return () => { clearTimeout(t); for (const e of ["pointerdown", "keydown", "scroll"] as const) window.removeEventListener(e, again, true); document.removeEventListener("visibilitychange", hide); };
-  }, [open]);
+  }, [open, setOpen]);
   return (
     <section className="card mb-5 overflow-hidden" aria-label="Margin">
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full items-center gap-3 px-5 py-4 text-left hover:bg-surface-2/50 sm:px-6">

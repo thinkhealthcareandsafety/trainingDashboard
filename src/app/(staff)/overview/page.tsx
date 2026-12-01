@@ -82,6 +82,7 @@ export default function OverviewPage() {
   // Starts on today's view; each person's choice stays in their browser (a convenience, so it may simply be gone).
   const [range, setRange] = useState<OverviewRange>({ kind: "month" });
   const [loaded, setLoaded] = useState(false);
+  const [marginOpen, setMarginOpen] = useState(false);
   useEffect(() => {
     try { setRange(parseRange(localStorage.getItem(RANGE_KEY))); } catch {}
     setLoaded(true);
@@ -97,7 +98,15 @@ export default function OverviewPage() {
         sub={`${now.toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })} · ${mode === "aed" ? "Here’s how AED trainings are going" : "Quotations and invoices, for the company and each of you"}`}
         actions={loaded && mode === "aed" ? <RangePicker value={range} onChange={pick} now={now} /> : undefined}
       />
-      {member && canSeeMargin(member) && <MarginReport />}
+      {member && canSeeMargin(member) && <MarginReport open={marginOpen} onOpen={setMarginOpen} />}
+      {/* One section at a time (owner, 1 Dec): with Margin open the rest folds into this bar; opening it closes Margin. */}
+      {marginOpen && (
+        <button type="button" onClick={() => setMarginOpen(false)} className="card flex w-full items-center gap-3 px-5 py-4 text-left hover:bg-surface-2/50 sm:px-6">
+          <span className="min-w-0 flex-1"><span className="block text-[16px] font-semibold text-ink">Overview</span><span className="block text-[13px] text-muted">Quotations and invoices, against last year</span></span>
+          <span className="rounded-full bg-surface-2 px-3.5 py-1.5 text-[13px] font-semibold text-ink">Show</span>
+        </button>
+      )}
+      <div className={marginOpen ? "hidden" : undefined}>
       {data?.error && (
         <p className="mb-6 flex items-center gap-2.5 rounded-2xl bg-medium-bg px-4 py-3 text-[13.5px] text-ink-2">
           <span className="size-2 shrink-0 rounded-full bg-medium" />
@@ -119,6 +128,7 @@ export default function OverviewPage() {
         </div>
       </div>
       )}
+      </div>
     </>
   );
 }
