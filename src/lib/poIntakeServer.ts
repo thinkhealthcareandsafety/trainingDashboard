@@ -330,8 +330,44 @@ export async function importZohoPis(force = false): Promise<number> {
   return added;
 }
 
+/**
+ * A PO that came by mail / "+ Add a PO" while its PI was already made in Zoho (or made there later) showed as two
+ * orders, the PO one still asking to "make the PI" (owner, 1 Dec). The PO order takes the PI (same PO number, else
+ * same quotation) and the PI's ticks; the PI's own order goes. Only looks at the few orders still without a PI.
+ */
+async function joinZohoTwins(): Promise<void> {
+  const col = await pos();
+  const open = await col.find({ pi: { $exists: false }, "source.kind": { $ne: "zoho" } }, { projection: { poNumber: 1, quote: 1, steps: 1 } }).limit(200).toArray();
+  if (!open.length) return;
+  const { poKey } = await import("./poMatch");
+  const keys = new Set(open.map((d) => poKey(d.poNumber)).filter(Boolean));
+  const qids = new Set(open.map((d) => d.quote?.id).filter((x): x is string => Boolean(x)));
+  if (!keys.size && !qids.size) return;
+  const twins = (await col.find({ "source.kind": "zoho", pi: { $exists: true } }, { projection: { poNumber: 1, quote: 1, pi: 1, steps: 1, hidden: 1 } }).toArray())
+    .filter((z) => keys.has(poKey(z.poNumber)) || (z.quote?.id && qids.has(z.quote.id)));
+  const used = new Set<string>();
+  for (const d of open) {
+    const k = poKey(d.poNumber);
+    const byPo = k ? twins.filter((z) => !used.has(z._id) && poKey(z.poNumber) === k) : [];
+    const byQuote = d.quote ? twins.filter((z) => !used.has(z._id) && z.quote?.id === d.quote!.id) : [];
+    // One clear match only: the PI with this PO number (the one of this quotation, when several); else the one PI of
+    // this quotation, when one side has no PO number (two PO numbers on one quote are two orders).
+    const samePoQuote = byPo.filter((z) => d.quote && z.quote?.id === d.quote.id);
+    const pick = byPo.length === 1 ? byPo[0]
+      : byPo.length > 1 ? (samePoQuote.length === 1 ? samePoQuote[0] : undefined)
+      : byQuote.length === 1 && (!k || !poKey(byQuote[0].poNumber)) ? byQuote[0] : undefined;
+    if (!pick?.pi) continue;
+    used.add(pick._id);
+    const set: Partial<PoDoc> = { pi: pick.pi, steps: { ...pick.steps, ...d.steps } };
+    if (!d.quote && pick.quote) set.quote = pick.quote;
+    const res = await col.updateOne({ _id: d._id, pi: { $exists: false } }, { $set: set });
+    if (res.modifiedCount) await col.deleteOne({ _id: pick._id, "source.kind": "zoho" });
+  }
+}
+
 export async function poList(showHidden = false): Promise<PoView[]> {
   await importZohoPis().catch((e) => console.error(`[logistics po] Zoho PIs: ${e instanceof Error ? e.message : e}`));
+  await joinZohoTwins().catch((e) => console.error(`[logistics po] join PIs: ${e instanceof Error ? e.message : e}`));
   await fillFromQuotes().catch((e) => console.error(`[logistics po] quote items: ${e instanceof Error ? e.message : e}`));
   const [docs, items, stock] = await Promise.all([
     (await pos()).find(showHidden ? {} : { hidden: { $exists: false } }, { projection: { pdf: 0, text: 0 } }).sort({ createdAt: -1 }).limit(3000).toArray(),

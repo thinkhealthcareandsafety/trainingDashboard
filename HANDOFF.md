@@ -1,6 +1,59 @@
 # Handoff — ThinkHealth Training Dashboard
 
-## Start of the next session (41) — read this block first
+## Start of the next session (42) — read this block first
+
+_Written Tue 1 Dec 2026, end of session 41 (30 Nov–1 Dec). Owner: Sumit; Jasmeet Singh (he/him) may be typing. Rules:
+**push only on "push"; short replies in plain words.** Never print secret / PIN / password values; never write test data
+to cardEvents. Repo is public: no customer data or credentials in code or tests (made-up test data only). Keep new
+server work light on Vercel CPU (free plan, 4 h/month)._
+
+**Focus of session 42: Logistics Follow-ups** (Inventory → `/logistics-follow-ups`). A separate session (41) is still
+open on the owner's PC only for a non-code job (putting Windows on an office mini PC) — nothing in the repo depends on it.
+
+**Where things stand (all pushed, last `af148b6`):**
+- Live: work.thinkhealth.in (Vercel project **training-dashboard**). After a push, tell the owner to **Ctrl+Shift+R**.
+- Repo still PUBLIC on GitHub — remind the owner to make it private.
+- Vercel CPU was cut on 30 Nov (see Session 40 notes); owner to re-check the usage chart around 2–3 Dec (target
+  ≤ ~8 min per working day).
+
+**Session 41 built (all pushed):**
+1. `e723c48` **Shikha's star on Quotations** (her login only, `isShikha` in roles.ts, not Admin): ★ on a customer's last
+   quotation when she emailed it from her login (`emailedBy` in `api/quotations`), ★ on her emails in the quote view,
+   **Check mail** next to Open in Zoho Books = popup with her emails as sent. Email text now kept in
+   `quoteEmailLog.body` from 30 Nov (never the coordinator's login box — it holds a password); returned only to its sender.
+2. `f3e0b07` Logistics: an order whose PO gave no item lines takes the **picked quotation's items** (`fromQuote` /
+   `fillFromQuotes` in `src/lib/poIntakeServer.ts`; runs on pickQuote and once in poList for orders already picked).
+   Items stay folded. Owner's example: Embassy One-South Towers PO BGS0000755 ↔ Quotation-24-002897 — **check it filled**.
+3. `19b5a41` Logistics page: **small title, no explanation line** (`PageHeader compact` in AppShell.tsx). Training
+   logistics tab: tabs + Clear logs in the board's toolbar, count line dropped (`FollowUpBoard tabs=…`).
+4. `af148b6` **Logistics is off the Follow-ups board switcher** (only shown there to whoever has just that board — Arti);
+   a link to a logistics card (Progress to-dos) goes to `/logistics-follow-ups?open=<id>`, which opens it on the
+   Training logistics tab.
+
+**Logistics Follow-ups in short** (full detail in Session 40 notes): tabs **Orders | Waiting for PO | Training logistics**.
+Orders = POs from po@thinkhealth.in (alias mailbox, checked ≤ every 3 min on page open) or "+ Add a PO", plus every Zoho
+PI since 1 April. Our steps: Check stock → Start packing → Create label → Confirm address → Call shipment company; from
+"Shipment sent" on, **SureShip** does everything and we only copy its status (`src/lib/sureship.ts`, kv `sureship` /
+`sureship_ships`). Code: `src/components/logistics/*`, `src/lib/poIntake.ts`, `src/lib/poIntakeServer.ts`,
+route `src/app/api/logistics-po` (order list cached 1 min). Owner's taste: little text, no big headings or explanations,
+folded details, don't make people re-type what Zoho already has.
+
+**Open items for Logistics (ask the owner which first):**
+1. Check the Embassy order now shows the quote's items.
+2. Training logistics board: owner said it "looks kinda ass" — header is fixed; the empty Packages / Shipments columns
+   (big dashed "No cards") may be what's left. Ask what bothers them before redesigning.
+3. **Not yet tried live** (they write to Zoho): Make item, Make quotation, Make PI from this page — first time with the
+   owner watching.
+4. Item reading from PO PDFs is best-effort (~⅔ of old POs); customer guess ignores our own name/address.
+
+**Other open items:** Vercel CPU check; card scanner needs more photos in
+`D:downloadShared Office Download FolderJasmeetcards` (fix `cardScan.ts` + a test each).
+
+---
+
+## Session 41 notes (older)
+
+_(The session 41 start block.)_
 
 _Written Mon 30 Nov 2026, end of session 40. Owner: Sumit; Jasmeet Singh (he/him) may be typing. Rules:
 **push only on "push"; short replies in plain words.** Never print secret / PIN / password values; never write test data
