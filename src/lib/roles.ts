@@ -86,6 +86,8 @@ export const canPairDscSigner = (m: Who) => isAdmin(m) || firstName(m) === "sumi
 
 /** The Follow-ups page: the page, with at least one board. */
 export const hasFollowUps = (m: Who) => canSee(m, "followups") && boardsFor(m).length > 0;
+/** Only the logistics board (Arti, Vaibhavi): that lives on Logistics Follow-ups (Inventory), not under Follow-ups (owner, 1 Dec). */
+export const onlyLogistics = (m: Who) => { const b = boardsFor(m); return b.length === 1 && b[0] === "logistics"; };
 
 /** Shikha's own star on the quotations she emailed from her login (owner, 30 Nov): her login only, not Admin. */
 export const isShikha = (m: Who) => m.id !== "admin" && firstName(m) === "shikha";

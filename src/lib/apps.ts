@@ -1,4 +1,4 @@
-import { boardsFor, canConvertInvoices, canSee, hasFollowUps } from "./roles";
+import { boardsFor, canConvertInvoices, canSee, hasFollowUps, onlyLogistics } from "./roles";
 
 /*
  * The apps home page (owner, 23 Nov). Where it ended up after a few rounds the same day:
@@ -23,7 +23,7 @@ export type DashboardPage = { id: AppIcon; name: string; href: string; icon: App
 // The one list of the dashboard's pages: the sidebar (AppShell) and the inside of Training Dashboard both read it.
 const PAGES: (DashboardPage & { show: (m: Who) => boolean })[] = [
   { id: "overview", name: "Overview", href: "/overview", icon: "overview", color: "#034f72", section: "Overview", show: (m) => canSee(m, "overview") },
-  { id: "followups", name: "Follow-ups", href: "/follow-up", icon: "followups", color: "#b8641a", section: "Overview", show: (m) => hasFollowUps(m) },
+  { id: "followups", name: "Follow-ups", href: "/follow-up", icon: "followups", color: "#b8641a", section: "Overview", show: (m) => hasFollowUps(m) && !onlyLogistics(m) },
   { id: "calendar", name: "Calendar", href: "/calendar", icon: "calendar", color: "#b42318", section: "Overview", show: (m) => canSee(m, "calendar") },
   { id: "reports", name: "Reports", href: "/reports", icon: "reports", color: "#023a55", section: "Overview", show: (m) => canSee(m, "reports") },
   { id: "quotations", name: "Quotations", href: "/quotations", icon: "quotations", color: "#0077b6", section: "Sales", show: (m) => canSee(m, "quotations") },
