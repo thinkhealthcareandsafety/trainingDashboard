@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { OpenQuote, PoLineView, PoView } from "@/lib/poIntakeServer";
+import type { OpenQuote, PoLineView, PoView, SsChoice } from "@/lib/poIntakeServer";
 import type { QuoteHit } from "@/lib/poIntake";
 import { PO_STEPS, stockState } from "@/lib/poIntake";
 import { zohoUrl } from "@/lib/zohoLinks";
@@ -247,14 +247,53 @@ export function CustomerRow({ po, canMake, onPick }: { po: PoView; canMake: bool
 
 export type Act = (what: string, body: Record<string, unknown>) => Promise<Record<string, unknown> | null>;
 
-function StockBadge({ l }: { l: PoLineView }) {
+/** The stock badge: SureShip's Manual stock count for this item (owner, 1 Dec). Clicking it picks / changes her item. */
+function StockBadge({ l, onPick }: { l: PoLineView; onPick?: () => void }) {
   if (!l.itemId) return <span className="rounded-full bg-medium-bg px-2.5 py-0.5 text-[12px] font-semibold text-ink-2">New item?</span>;
   const s = stockState(l.qty, l.onHand, l.service);
   if (s.state === "service") return <span className="rounded-full bg-info-bg px-2.5 py-0.5 text-[12px] font-semibold text-info">Service</span>;
-  if (s.state === "ok") return <span className="num rounded-full bg-low-bg px-2.5 py-0.5 text-[12px] font-semibold text-low">In stock · {l.onHand}</span>;
-  if (s.state === "short") return <span className="num rounded-full bg-medium-bg px-2.5 py-0.5 text-[12px] font-semibold text-ink-2">{l.onHand} in stock · order {s.short}</span>;
-  if (s.state === "none") return <span className="rounded-full bg-high-bg px-2.5 py-0.5 text-[12px] font-semibold text-high">Not in stock</span>;
-  return <span className="rounded-full bg-surface-2 px-2.5 py-0.5 text-[12px] font-semibold text-muted">Stock unknown</span>;
+  const [cls, text] = s.state === "ok" ? ["bg-low-bg text-low", `In stock · ${l.onHand}`]
+    : s.state === "short" ? ["bg-medium-bg text-ink-2", `${l.onHand} in stock · order ${s.short}`]
+    : s.state === "none" ? ["bg-high-bg text-high", "Not in stock"]
+    : l.ssNone ? ["bg-surface-2 text-muted", "Not in SureShip"] : ["bg-brand-soft text-brand", "Pick in SureShip"];
+  const title = l.ss ? `SureShip: ${l.ss.name}${l.ss.how === "guess" ? " (matched by name)" : ""} · click to change` : "Which of SureShip's stock items is this?";
+  return <button type="button" onClick={onPick} title={title} className={`press num rounded-full px-2.5 py-0.5 text-[12px] font-semibold ${cls}`}>{text}</button>;
+}
+
+// SureShip's whole stock sheet, fetched once per page (for the search).
+let ssAll: Promise<SsChoice[]> | null = null;
+const ssItems = () => (ssAll ??= fetch(`${API}?ssItems=1`).then((r) => r.json()).then((j: { items?: SsChoice[] }) => j.items ?? []).catch(() => { ssAll = null; return []; }));
+
+/** Which of SureShip's stock items ours is: her best few first, a search over all of them, or "not kept there". */
+function SsPicker({ l, onPick, onClose }: { l: PoLineView; onPick: (ssId: string) => void; onClose: () => void }) {
+  const [q, setQ] = useState("");
+  const [all, setAll] = useState<SsChoice[] | null>(null);
+  useEffect(() => { void ssItems().then(setAll); }, []);
+  const t = q.trim().toLowerCase();
+  const list = t.length >= 2
+    ? (all ?? []).filter((i) => t.split(/s+/).every((w) => `${i.name} ${i.cat}`.toLowerCase().includes(w))).slice(0, 30)
+    : l.ssTop ?? (all && l.ss ? all.filter((i) => i.id === l.ss!.id) : []);
+  return (
+    <div className="rounded-xl bg-surface-2/60 p-3">
+      <div className="flex gap-2">
+        <input autoFocus className={`${field} min-w-0 flex-1`} placeholder="Search SureShip's stock" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") onClose(); }} />
+        <button type="button" onClick={onClose} className={softBtn}>Close</button>
+      </div>
+      {t.length >= 2 && !all ? <p className="mt-2 text-[12.5px] text-muted"><Busy text="Reading SureShip…" /></p> : list.length === 0 ? <p className="mt-2 text-[12.5px] text-muted">{t.length >= 2 ? "Nothing in SureShip has those words." : "No close one. Search."}</p> : (
+        <ul className="mt-2 max-h-64 overflow-y-auto">
+          {list.map((i) => (
+            <li key={i.id}>
+              <button type="button" onClick={() => onPick(i.id)} className={`flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left hover:bg-surface ${l.ss?.id === i.id ? "bg-surface" : ""}`}>
+                <span className="min-w-0 flex-1 text-[13px] text-ink">{i.name} <span className="text-[12px] text-muted">· {i.cat}</span></span>
+                <span className={`num shrink-0 text-[12px] font-semibold ${i.qty > 0 ? "text-low" : "text-high"}`}>{i.qty} in stock</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <button type="button" onClick={() => onPick("")} className="press mt-1 rounded-full px-2.5 py-1 text-[12.5px] font-semibold text-muted hover:bg-surface hover:text-ink">Not kept in SureShip</button>
+    </div>
+  );
 }
 
 export function Lines({ po, canMake, needItems, items, act, busy }: { po: PoView; canMake: boolean; needItems: () => Promise<Item[]>; items: Item[] | null; act: Act; busy: string }) {
@@ -265,6 +304,7 @@ export function Lines({ po, canMake, needItems, items, act, busy }: { po: PoView
   const toOrder = po.lines.filter((l) => { const s = stockState(l.qty, l.onHand, l.service); return l.itemId && (s.state === "none" || s.state === "short"); });
   const fresh = po.lines.filter((l) => !l.itemId);
   const inStock = po.lines.filter((l) => l.itemId && ["ok", "service"].includes(stockState(l.qty, l.onHand, l.service).state));
+  const unknown = po.lines.filter((l) => l.itemId && !l.ssNone && stockState(l.qty, l.onHand, l.service).state === "unknown");
   const total = po.lines.reduce((t, l) => t + (l.qty ?? 0) * (l.rate ?? l.unitRate ?? 0), 0);
   return (
     <div className="space-y-2 border-t border-line/70 pt-3">
@@ -274,7 +314,7 @@ export function Lines({ po, canMake, needItems, items, act, busy }: { po: PoView
           Items · {po.lines.length}
         </span>
         {po.lines.length ? (
-          <span className="text-[12.5px] text-muted">{total > 0 && <span className="num font-semibold text-ink-2">{inr(total)} before tax · </span>}{inStock.length} of {po.lines.length} in stock{toOrder.length ? ` · to order: ${toOrder.map((l) => l.itemName ?? l.text).join(", ").slice(0, 160)}` : ""}{fresh.length ? ` · ${fresh.length} not one of our items yet` : ""}</span>
+          <span className="text-[12.5px] text-muted">{total > 0 && <span className="num font-semibold text-ink-2">{inr(total)} before tax · </span>}{inStock.length} of {po.lines.length} in stock{toOrder.length ? ` · to order: ${toOrder.map((l) => l.itemName ?? l.text).join(", ").slice(0, 160)}` : ""}{fresh.length ? ` · ${fresh.length} not one of our items yet` : ""}{unknown.length ? ` · ${unknown.length} to pick in SureShip` : ""}</span>
         ) : <span className="text-[12.5px] text-muted">{po.look === "due" ? "Reading the scan…" : "No items could be read off this PDF. Open to add them."}</span>}
       </button>
       {open && po.lines.length > 0 && (
@@ -299,6 +339,7 @@ function LineRow({ po, l, canMake, needItems, items, act, busy }: { po: PoView; 
   useEffect(() => { setQty(l.qty == null ? "" : String(l.qty)); setRate(l.rate == null ? "" : String(l.rate)); }, [l.qty, l.rate]);
   const [picking, setPicking] = useState(false);
   const [making, setMaking] = useState(false);
+  const [ssOpen, setSsOpen] = useState(false);
   const locked = Boolean(po.pi);
   const save = (body: Record<string, unknown>) => act(`line:${l.id}`, { action: "line", lineId: l.id, ...body });
   return (
@@ -317,15 +358,16 @@ function LineRow({ po, l, canMake, needItems, items, act, busy }: { po: PoView; 
           {l.itemId ? (
             <span className="min-w-0 text-[13px] text-ink-2"><span className="font-semibold text-ink">{l.itemName ?? "Item"}</span>{!l.picked && l.score ? <span className="num text-[12px] text-muted"> · {Math.round(l.score * 100)}% alike</span> : null}</span>
           ) : null}
-          <StockBadge l={l} />
+          <StockBadge l={l} onPick={l.itemId && !l.service ? () => { setSsOpen(!ssOpen); setPicking(false); setMaking(false); } : undefined} />
           {canMake && !locked && <>
             <button type="button" onClick={() => { void needItems(); setPicking(!picking); setMaking(false); }} className="press rounded-full px-2 py-0.5 text-[12.5px] font-semibold text-brand hover:bg-brand-soft">{l.itemId ? "Change" : "Match"}</button>
             {!l.itemId && <button type="button" onClick={() => { setMaking(!making); setPicking(false); }} className="press rounded-full px-2 py-0.5 text-[12.5px] font-semibold text-brand hover:bg-brand-soft">Make item</button>}
             <button type="button" onClick={() => { if (confirm("Take this line off the PO?")) void save({ remove: true }); }} aria-label="Remove line" title="Remove line" className="press grid size-6 place-items-center rounded-full text-muted hover:bg-high-bg hover:text-high">×</button>
           </>}
-          {busy === `line:${l.id}` && <Spinner />}
+          {(busy === `line:${l.id}` || busy === `ss:${l.id}`) && <Spinner />}
         </div>
       </div>
+      {ssOpen && <SsPicker l={l} onPick={async (ssId) => { setSsOpen(false); await act(`ss:${l.id}`, { action: "ssLink", itemId: l.itemId, ssId }); }} onClose={() => setSsOpen(false)} />}
       {picking && <ItemPicker text={l.text} items={items} onPick={async (itemId) => { setPicking(false); await save({ itemId }); }} onClose={() => setPicking(false)} />}
       {making && <MakeItem l={l} busy={busy === `make:${l.id}`} onMake={async (b) => { const ok = await act(`make:${l.id}`, { action: "createItem", lineId: l.id, ...b }); if (ok) setMaking(false); }} onClose={() => setMaking(false)} />}
     </li>
@@ -355,7 +397,7 @@ function ItemPicker({ text, items, onPick, onClose }: { text: string; items: Ite
                 <span className="min-w-0 flex-1 text-[13px] text-ink">{i.name}</span>
                 {score !== undefined && <span className="num shrink-0 text-[12px] text-muted">{Math.round(score * 100)}%</span>}
                 <span className="num shrink-0 text-[12px] text-muted">{i.rate != null ? inr(i.rate) : ""}</span>
-                <span className={`num shrink-0 text-[12px] font-semibold ${i.service ? "text-info" : (i.onHand ?? 0) > 0 ? "text-low" : "text-high"}`}>{i.service ? "Service" : `${i.onHand ?? 0} in stock`}</span>
+                <span className={`num shrink-0 text-[12px] font-semibold ${i.service ? "text-info" : i.onHand == null ? "text-muted" : i.onHand > 0 ? "text-low" : "text-high"}`}>{i.service ? "Service" : i.onHand == null ? "stock ?" : `${i.onHand} in stock`}</span>
               </button>
             </li>
           ))}

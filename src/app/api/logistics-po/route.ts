@@ -4,7 +4,7 @@ import { SURESHIP_URL, refreshShipments, saveSureship, sureshipInfo } from "@/li
 import { isLogisticsUser } from "@/lib/logistics";
 import { isPoStep } from "@/lib/poIntake";
 import {
-  addPoUpload, checkPoMail, createItemForLine, customerSearch, dropQuote, hidePo, isDuePo, itemChoices, mailState, makePi, makeQuote, markStep,
+  addPoUpload, checkPoMail, createItemForLine, customerSearch, linkSs, ssChoices, dropQuote, hidePo, isDuePo, itemChoices, mailState, makePi, makeQuote, markStep,
   pickQuote, poList, poPdf, poText, orderQuotes, quoteRows, quotesFor, shipTo, startFromQuote, rereadPo, saveLine, savePoPicture, setCustomer, setPoNumber, suggestions,
 } from "@/lib/poIntakeServer";
 
@@ -18,13 +18,14 @@ export const maxDuration = 60;
  *  GET ?pdf=<id>          — the PO's file (PDF or photo); ?text=<id> — the words it was read from (an email PO)
  *  GET ?ship=<id>         — where it ships (PI's ship-to, else the customer's) and who to call
  *  GET ?items=1           — items to pick (name, rate, stock)
+ *  GET ?ssItems=1         — SureShip's Manual stock items (to pick one for our item)
  *  GET ?suggest=<words>   — closest items for a line
  *  GET ?customers=<q>     — customers by name
  *  GET ?openQuotes=1     — the quotations with no order yet (Waiting for PO tab)
  *  GET ?quotes=<id>       — the customer's quotations, best match for this PO first
  *  POST multipart file    — a PO added by hand
  *  POST { action: "sureship", email, password } — Admin saves SureShip's login; { action: "refreshShips" } — read SureShip now
- *  POST { action, id, … } — checkMail | customer | poNumber | line | createItem | pickQuote | dropQuote | makeQuote | makePi | step | hide | reread | picture
+ *  POST { action, id, … } — ssLink (itemId, ssId) | checkMail | customer | poNumber | line | createItem | pickQuote | dropQuote | makeQuote | makePi | step | hide | reread | picture
  */
 
 const ID = /^po_[a-z0-9]{6,20}$/;
@@ -59,6 +60,7 @@ export async function GET(request: Request) {
       return json(await shipTo(ship));
     }
     if (q.get("items")) return json({ items: await itemChoices() });
+    if (q.get("ssItems")) return json({ items: await ssChoices() });
     // The Waiting-for-PO tab: every goods quotation of the year with no order yet (removed orders' quotes count as taken).
     if (q.get("openQuotes")) return json({ quotes: await quoteRows(await orderQuotes()), canMake: canConvertInvoices(me) });
     const s = q.get("suggest");
@@ -110,6 +112,12 @@ export async function POST(request: Request) {
     if (action === "sureship") {
       if (!isAdmin(me)) return json({ error: "Admin connects SureShip" }, 403);
       await saveSureship(String(b.email ?? ""), String(b.password ?? ""), me.name);
+      return json({ ok: true });
+    }
+    // Arti (or anyone here) says which of SureShip's stock items one of ours is ("" = not kept there).
+    if (action === "ssLink") {
+      if (!ZID.test(String(b.itemId ?? "")) || !/^[a-f0-9]{0,24}$/.test(String(b.ssId ?? ""))) return json({ error: "Unknown item" }, 400);
+      await linkSs(String(b.itemId), String(b.ssId ?? ""), me.name);
       return json({ ok: true });
     }
     if (action === "fromQuote") {

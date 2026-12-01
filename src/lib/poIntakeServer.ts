@@ -5,6 +5,7 @@ import { db } from "./db";
 import { candidates, memoryKey, type CatalogItem, type Memory } from "./boq";
 import { type PoLine, type PoStep, type QuoteForMatch, type QuoteHit, type ShipLite, type StepMark, PO_STEPS, guessCustomer, poDateOf, poFromFileName, poLines, rankQuotes, shipmentsOf, stepOf } from "./poIntake";
 import type { ZItem } from "./zoho";
+import { type SsHit, ssCandidates, ssGuess } from "./sureshipStock";
 
 /*
  * Logistics Follow-ups, the server side (poIntake.ts has the rules). A purchase order is kept in `logiPos` with its PDF
@@ -120,11 +121,56 @@ async function matchLines(lines: PoLine[]): Promise<PoLine[]> {
 }
 
 /** Stock on hand per item (Zoho Analytics' copy, up to 6 hours old). */
-async function onHand(): Promise<Map<string, number>> {
-  const { copyTables } = await import("./analytics/source");
-  const { onHandByItem } = await import("./analytics/build");
-  const t = await copyTables(undefined, true).catch(() => null);
-  return t ? onHandByItem(t) : new Map();
+/* ---------------- Stock: SureShip's Manual stock (owner, 1 Dec) ---------------- */
+
+/** Her item for one Zoho item, as she picked it (once, remembered). */
+type SsLink = { _id: string; ssId: string; by: string; at: string };
+const ssLinks = async () => (await db()).collection<SsLink>("logiStockLinks");
+export type SsView = { id: string; name: string; qty: number; how: "picked" | "guess" };
+export type SsChoice = { id: string; name: string; cat: string; qty: number };
+// Name guesses are the same until her sheet or our item names change: worked out once per copy of her sheet.
+let guessMemo: { at: string; map: Map<string, SsHit | null> } | null = null;
+
+/**
+ * Stock by Zoho item: her count for the item she picked for it, else for the one of hers its name clearly fits (owner,
+ * 1 Dec: "guess by name, what cannot be guessed let her pick from top choices or she can search"); none = unknown.
+ */
+async function onHand(): Promise<{ of: (it: CatalogItem) => SsView | undefined; top: (it: CatalogItem) => SsChoice[]; none: (it: CatalogItem) => boolean }> {
+  const { manualStock } = await import("./sureship");
+  const [sheet, links] = await Promise.all([manualStock(), (await ssLinks()).find({}).toArray()]);
+  const byId = new Map(sheet.items.map((i) => [i.id, i]));
+  const picked = new Map(links.map((l) => [l._id, l.ssId]));
+  if (!guessMemo || guessMemo.at !== (sheet.at ?? "")) guessMemo = { at: sheet.at ?? "", map: new Map() };
+  const memo = guessMemo.map;
+  const guess = (it: CatalogItem) => { if (!memo.has(it.id)) memo.set(it.id, ssGuess(it.name, sheet.items) ?? null); return memo.get(it.id) ?? undefined; };
+  return {
+    of: (it) => {
+      const p = picked.get(it.id);
+      const mine = p ? byId.get(p) : undefined;
+      if (mine) return { id: mine.id, name: mine.name, qty: mine.qty, how: "picked" };
+      if (p === "") return undefined; // "not in SureShip"
+      const g = guess(it);
+      const hit = g ? byId.get(g.id) : undefined;
+      return hit ? { id: hit.id, name: hit.name, qty: hit.qty, how: "guess" } : undefined;
+    },
+    none: (it) => picked.get(it.id) === "",
+    top: (it) => ssCandidates(it.name, sheet.items, 5).map((h) => byId.get(h.id)!).filter(Boolean),
+  };
+}
+
+/** Her whole sheet, to search when the best few aren't it. */
+export async function ssChoices(): Promise<SsChoice[]> {
+  const { manualStock } = await import("./sureship");
+  return (await manualStock()).items;
+}
+
+/** She picks her item for one of ours ("" = not kept in SureShip); every order with that item uses it. */
+export async function linkSs(itemId: string, ssId: string, by: string): Promise<void> {
+  if (ssId) {
+    const { manualStock } = await import("./sureship");
+    if (!(await manualStock()).items.some((i) => i.id === ssId)) throw new Error("That item isn't in SureShip's stock now. Refresh.");
+  }
+  await (await ssLinks()).replaceOne({ _id: itemId }, { ssId, by, at: now() }, { upsert: true });
 }
 
 /* ---------------- po@ mailbox ---------------- */
@@ -216,7 +262,8 @@ export async function addPoUpload(file: File, by: string): Promise<string> {
 
 /* ---------------- The page ---------------- */
 
-export type PoLineView = PoLine & { itemName?: string; onHand: number | null; service?: boolean; unitRate?: number };
+/** onHand: SureShip's count (`ss` says which of her items), null = unknown; `ssTop`: hers to pick from when no clear match. */
+export type PoLineView = PoLine & { itemName?: string; onHand: number | null; service?: boolean; unitRate?: number; ss?: SsView; ssTop?: SsChoice[]; ssNone?: boolean };
 /** `ships`: the order's SureShip shipments (by its PI, or an invoice made from it). */
 export type PoView = Omit<PoDoc, "pdf" | "text" | "lines"> & { lines: PoLineView[]; step: PoStep | "done"; hasPdf: boolean; textLength: number; ships: ShipLite[] };
 
@@ -418,7 +465,11 @@ export async function poList(showHidden = false): Promise<PoView[]> {
     ships: d.pi ? shipmentsOf(ships, d.pi.number, piInv.get(d.pi.number) ?? []) : [],
     lines: d.lines.map((l) => {
       const it = l.itemId ? byId.get(l.itemId) : undefined;
-      return { ...l, itemName: it?.name, service: it?.service, unitRate: it?.rate, onHand: it ? (it.service ? null : Math.round(stock.get(it.id) ?? 0)) : null };
+      const ss = it && !it.service ? stock.of(it) : undefined;
+      // Her best few only while the order is still being checked / packed (not for every old order).
+      const ssNone = Boolean(it && !it.service && !ss && stock.none(it));
+      const ssTop = it && !it.service && !ss && !ssNone && !d.steps.label ? stock.top(it) : undefined;
+      return { ...l, itemName: it?.name, service: it?.service, unitRate: it?.rate, onHand: ss ? ss.qty : null, ...(ss ? { ss } : {}), ...(ssTop ? { ssTop } : {}), ...(ssNone ? { ssNone } : {}) };
     }),
   }));
 }
@@ -502,7 +553,7 @@ export async function orderQuotes(): Promise<{ quote?: { id: string } }[]> {
 /** Items to pick from: id, name, rate, stock (active ones). */
 export async function itemChoices(): Promise<{ id: string; name: string; rate: number | null; onHand: number | null; service: boolean; gst: number | null }[]> {
   const [items, stock] = await Promise.all([catalogFull(), onHand()]);
-  return items.filter((i) => i.active !== false).map((i) => ({ id: i.id, name: i.name, rate: i.rate ?? null, service: Boolean(i.service), gst: i.gst ?? null, onHand: i.service ? null : Math.round(stock.get(i.id) ?? 0) }));
+  return items.filter((i) => i.active !== false).map((i) => ({ id: i.id, name: i.name, rate: i.rate ?? null, service: Boolean(i.service), gst: i.gst ?? null, onHand: i.service ? null : stock.of(i)?.qty ?? null }));
 }
 
 /** Closest items for one line (the picker's first suggestions). */

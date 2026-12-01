@@ -1,6 +1,7 @@
 import "server-only";
 import { db } from "./db";
 import { type ShipLite, shipLite } from "./poIntake";
+import type { SsItem } from "./sureshipStock";
 
 /*
  * SureShip (owner, 30 Nov: our own shipment-tracking app, thinkhealth-logistics.onrender.com). From "Shipment sent" on,
@@ -73,5 +74,42 @@ export async function refreshShipments(force = false): Promise<ShipLite[]> {
     // Not again for 5 minutes (SureShip on Render may be waking up).
     await (await keptCol()).updateOne({ _id: "sureship_ships" }, { $set: { error: msg.slice(0, 200), at: new Date(Date.now() - FRESH_MS + 5 * 60_000).toISOString() }, $setOnInsert: { list: [] } }, { upsert: true });
     return kept?.list ?? [];
+  }
+}
+
+/* ---------------- Manual stock (owner, 1 Dec: Arti keeps the counts there) ---------------- */
+
+type StockKept = { _id: string; at: string; items: SsItem[]; error?: string };
+const stockCol = async () => (await db()).collection<StockKept>("kv");
+
+/**
+ * Her "Manual stock" sheet (GET /api/manual-stock → { categories, items }), read again when older than 30 minutes (or
+ * `force`). Never throws: the last copy stays, and none at all = stock unknown (not Zoho's figures).
+ */
+export async function manualStock(force = false): Promise<{ items: SsItem[]; at?: string; error?: string }> {
+  const kept = await (await stockCol()).findOne({ _id: "sureship_stock" });
+  if (!force && kept && Date.now() - Date.parse(kept.at) < FRESH_MS) return kept;
+  const c = await (await kv()).findOne({ _id: "sureship" });
+  if (!c) return kept ?? { items: [] };
+  try {
+    const get = async (force2: boolean) => fetch(`${API}/manual-stock`, { headers: { Authorization: `Bearer ${await tokenOf(c, force2)}` }, cache: "no-store", signal: AbortSignal.timeout(60_000) });
+    let r = await get(false);
+    if (r.status === 401) r = await get(true);
+    if (!r.ok) throw new Error(`SureShip didn't give the stock (${r.status})`);
+    type Cat = { _id?: string; name?: string };
+    type It = { _id?: string; name?: string; size?: string; quantity?: number; categoryId?: string; isArchived?: boolean };
+    const j = (await r.json()) as { categories?: Cat[]; items?: It[] };
+    const cats = new Map((j.categories ?? []).map((x) => [String(x._id), String(x.name ?? "")]));
+    const items: SsItem[] = (j.items ?? []).filter((i) => i._id && i.isArchived !== true).map((i) => ({
+      id: String(i._id), name: `${String(i.name ?? "").trim()}${i.size ? ` ${String(i.size).trim()}` : ""}`, cat: cats.get(String(i.categoryId)) ?? "", qty: Number(i.quantity) || 0,
+    }));
+    const at = new Date().toISOString();
+    await (await stockCol()).replaceOne({ _id: "sureship_stock" }, { at, items }, { upsert: true });
+    return { items, at };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    console.error(`[sureship stock] ${msg}`);
+    await (await stockCol()).updateOne({ _id: "sureship_stock" }, { $set: { error: msg.slice(0, 200), at: new Date(Date.now() - FRESH_MS + 5 * 60_000).toISOString() }, $setOnInsert: { items: [] } }, { upsert: true });
+    return { items: kept?.items ?? [], at: kept?.at, error: msg };
   }
 }
