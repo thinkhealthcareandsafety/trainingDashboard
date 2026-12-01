@@ -119,7 +119,7 @@ const loadItems = () => (itemsOnce ??= fetch("/api/quotations?items=1").then((r)
 
 export function Quotations() {
   const { member } = useSession();
-  const viewOnly = Boolean(member && !mayQuote(member)); // Arti, Vaibhavi: look, don't send (owner, 19 Nov)
+  const viewOnly = Boolean(member && !mayQuote(member)); // Arti: look, don't send (owner, 19 Nov)
   const [q, setQ] = useState("");
   const [sector, setSector] = useState("");
   const [type, setType] = useState("");

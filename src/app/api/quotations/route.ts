@@ -218,7 +218,7 @@ export async function GET(request: Request) {
   if (!me) return unauthorized();
   const q = new URL(request.url).searchParams;
   // Every member can use the Items page (owner, 5 Nov): the list, one item, its pictures, and WorkDrive's folder for Add PDF. Customers, quotations and everything else stay with the people who quote.
-  // View only (Arti, Vaibhavi — owner, 19 Nov): the customer list, one quotation and its PDF; nothing that starts or sends one.
+  // View only (Arti — owner, 19 Nov; Vaibhavi removed 1 Dec): the customer list, one quotation and its PDF; nothing that starts or sends one.
   const looking = canSee(me, "quotations") && !["customer", "email", "zia", "ts", "tsPdf"].some((k) => q.has(k));
   if (!canQuote(me) && !looking && !q.has("items") && !q.has("item") && !q.has("image") && !q.has("wd") && !q.has("brochureOf")) return Response.json({ error: "Only Admin, Ashish, Shikha, Sumit, Nikita, Anuj and Pranjal send quotations" }, { status: 403 });
   try {

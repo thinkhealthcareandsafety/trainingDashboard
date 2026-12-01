@@ -36,7 +36,6 @@ export const ACCESS: Record<string, Access> = {
   jasmeet: EVERYTHING, // owner: "give jasmeet all perms for now, that's me"
   ashish: EVERYTHING,
   shikha: EVERYTHING,
-  anushka: { pages: BASE, boards: [] },
   prashant: { pages: ["items", ...BASE], boards: [] },
   pranjal: { pages: ["overview", "quotations", "items", "followups", ...BASE], boards: ["sales", "fire"], overviewSelf: true },
   sagar: { pages: BASE, boards: [] },
@@ -44,7 +43,6 @@ export const ACCESS: Record<string, Access> = {
   priyanka: { pages: ["trainings", "followups", ...BASE], boards: ["aed"] },
   shreya: { pages: ["items", "followups", ...BASE], boards: ALL_BOARDS },
   // Quotations "—" = view only (owner, 19 Nov): the customers and their quotations, no new, copied or edited ones.
-  vaibhavi: { pages: ["items", "quotations", "followups", ...BASE, "reports", "converter"], boards: ["logistics"], viewOnly: ["quotations"] },
   arti: { pages: ["items", "quotations", "followups", ...BASE, "reports", "converter"], boards: ["logistics"], viewOnly: ["quotations"] },
 };
 const NEWCOMER: Access = { pages: BASE, boards: [] };
@@ -86,7 +84,7 @@ export const canPairDscSigner = (m: Who) => isAdmin(m) || firstName(m) === "sumi
 
 /** The Follow-ups page: the page, with at least one board. */
 export const hasFollowUps = (m: Who) => canSee(m, "followups") && boardsFor(m).length > 0;
-/** Only the logistics board (Arti, Vaibhavi): that lives on Logistics Follow-ups (Inventory), not under Follow-ups (owner, 1 Dec). */
+/** Only the logistics board (Arti): that lives on Logistics Follow-ups (Inventory), not under Follow-ups (owner, 1 Dec). */
 export const onlyLogistics = (m: Who) => { const b = boardsFor(m); return b.length === 1 && b[0] === "logistics"; };
 
 /** Shikha's own star on the quotations she emailed from her login (owner, 30 Nov): her login only, not Admin. */

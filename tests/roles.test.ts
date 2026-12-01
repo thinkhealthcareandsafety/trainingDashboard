@@ -16,8 +16,8 @@ test("the server refuses his changes on every kind of card", () => {
 });
 
 test("Follow-ups: those with a board in the owner's sheet; a newcomer has none", () => {
-  for (const name of ["Shikha", "Pranjal Nikalje", "Priyanka", "Arti Sirohi", "Shreya", "Vaibhavi Raut"]) assert.equal(hasFollowUps({ id: "x", name }), true, name);
-  for (const name of ["Someone New", "Anushka Rajput", "Sagar Kadam", "Vaibhav Pachpute"]) assert.equal(hasFollowUps({ id: "x", name }), false, name);
+  for (const name of ["Shikha", "Pranjal Nikalje", "Priyanka", "Arti Sirohi", "Shreya"]) assert.equal(hasFollowUps({ id: "x", name }), true, name);
+  for (const name of ["Someone New", "Sagar Kadam", "Vaibhav Pachpute"]) assert.equal(hasFollowUps({ id: "x", name }), false, name);
 });
 
 test("the owner's sheet (18 Nov): pages and boards per person", async () => {
@@ -31,7 +31,7 @@ test("the owner's sheet (18 Nov): pages and boards per person", async () => {
   assert.equal(row("Admin"), "calendar sprints"); // by name only someone called Admin; the Admin account is by id:
   assert.equal(accessOf({ id: "admin", name: "Admin" }).pages.join(" "), all);
   assert.equal(isAdmin({ id: "x", name: "Jasmeet" }), true); // owner: "give jasmeet all perms, that's me"
-  assert.equal(row("Anushka Rajput"), "calendar sprints");
+  assert.equal(row("Someone New"), "calendar sprints");
   assert.equal(row("Prashant Sawale"), "items calendar sprints");
   assert.equal(row("Pranjal Nikalje"), "overview quotations items followups calendar sprints");
   assert.equal(overviewSelf({ id: "x", name: "Pranjal Nikalje" }), "pranjal");
@@ -43,7 +43,7 @@ test("the owner's sheet (18 Nov): pages and boards per person", async () => {
   assert.deepEqual(boards({ id: "x", name: "Priyanka" }), ["aed"]);
   assert.equal(row("Shreya"), "items followups calendar sprints");
   assert.equal(boards({ id: "x", name: "Shreya" }).length, 6);
-  for (const n of ["Vaibhavi Raut", "Arti Sirohi"]) {
+  for (const n of ["Arti Sirohi"]) {
     assert.equal(row(n), "items quotations followups calendar sprints reports converter", n);
     assert.deepEqual(boards({ id: "x", name: n }), ["logistics"], n);
     // Quotations "—" = view only (owner, 19 Nov): the page, not quoting.
@@ -53,7 +53,7 @@ test("the owner's sheet (18 Nov): pages and boards per person", async () => {
   }
   assert.equal(canQuote({ id: "x", name: "Pranjal Nikalje" }), true);
   assert.equal(homeOf({ id: "x", name: "Priyanka" }), "/training-management");
-  assert.equal(homeOf({ id: "x", name: "Anushka Rajput" }), "/calendar");
+  assert.equal(homeOf({ id: "x", name: "Someone New" }), "/calendar");
   assert.equal(homeOf({ id: "x", name: "Ashish Dalal" }), "/overview"); // Overview moved for the apps home page (23 Nov)
 });
 
@@ -71,8 +71,8 @@ test("every member can change anything on an item, and nothing else in Quotation
     assert.equal((await ask("wd=1", m)).status, 200);
     for (const q of ["customer=1", "email=1", "email=1&customer=2", "ts=1", "tsPdf=1", "zia=QT-1"]) assert.equal((await ask(q, m)).status, 403, q);
   }
-  // View only (Arti, Vaibhavi): the list (and one quotation, its PDF — those go on to Zoho, so not here); others get none.
-  assert.notEqual((await ask("q=&page=0", { id: "v", name: "Vaibhavi Raut" })).status, 403);
+  // View only (Arti): the list (and one quotation, its PDF — those go on to Zoho, so not here); others get none.
+  assert.notEqual((await ask("q=&page=0", { id: "v", name: "Arti Sirohi" })).status, 403);
   for (const q of ["q=&page=0", "view=1", "pdf=1"]) assert.equal((await ask(q)).status, 403, q);
   process.env.VERCEL_ENV = "production";
   const form = new FormData();
