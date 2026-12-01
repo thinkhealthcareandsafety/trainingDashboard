@@ -1234,6 +1234,20 @@ function BrochureState({ item, live, onAdded }: { item: Item; live: boolean; onA
   return <span className="text-medium">Missing · <AddBrochure item={item} live={live} onAdded={onAdded} /></span>;
 }
 
+/** Takes the brochure off the item in Zoho Books, after asking. */
+function RemoveBrochure({ item, live, onRemoved }: { item: Item; live: boolean; onRemoved: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const { toast } = useStore();
+  const remove = async () => {
+    if (!confirm(`Remove the brochure "${item.brochure}" from ${item.name}? Quotation emails won't attach it any more.`)) return;
+    setBusy(true);
+    const j = await fetch("/api/quotations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ removeBrochure: item.id }) }).then((r) => r.json() as Promise<{ ok?: boolean; error?: string }>).catch((): { ok?: boolean; error?: string } => ({ error: "Couldn't reach the server" }));
+    setBusy(false);
+    if (j.ok) { onRemoved(); toast({ text: "Brochure removed" }); } else toast({ text: j.error ?? "Couldn't remove the brochure" });
+  };
+  return <button type="button" className="font-semibold text-high hover:underline disabled:opacity-50" disabled={busy || !live} title={live ? undefined : "Only the live site changes Zoho Books"} onClick={() => void remove()}>{busy ? "Removing…" : "Remove"}</button>;
+}
+
 /** The item's brochure, big on the page (read from Zoho Books); Esc or outside closes it, leaving the item open. */
 function BrochurePreview({ item, children }: { item: Item; children: (open: () => void) => React.ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -1509,6 +1523,7 @@ function ItemDetails({ item, live, onBrochure, onPicture, ticked, onTick, onClos
             <div className="mt-1 flex justify-end gap-4 text-[14px]">
               {item.brochure && <BrochurePreview item={item}>{(open) => <button type="button" className="font-semibold text-brand hover:underline" onClick={open}>Preview</button>}</BrochurePreview>}
               <AddBrochure item={item} live={live} label={item.brochure ? "Replace PDF" : "Add PDF"} onAdded={onBrochure} />
+              {item.brochure && <RemoveBrochure item={item} live={live} onRemoved={() => onBrochure("")} />}
             </div>
             {/* Four lines at first (owner, 4 Nov: the description was "taking all the space"); blank lines closed up here only. */}
             <p className={`mt-4 whitespace-pre-line border-t border-line pt-3 text-[14.5px] leading-relaxed text-ink-2 ${longDescription && !allDescription ? "line-clamp-4" : ""}`}>{description === null ? "Getting the description…" : description.replace(/\n\s*\n+/g, "\n") || "No description in Zoho."}</p>

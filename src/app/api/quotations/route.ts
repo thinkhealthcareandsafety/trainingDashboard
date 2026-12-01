@@ -9,7 +9,7 @@ import { copyTables } from "@/lib/analytics/source";
 import { day, demandByItem, money, nameKey, onHandByItem } from "@/lib/analytics/build";
 import { type ZItem, brochureIdOf, estimatePdf, itemGst, itemImage, itemSets, zohoGet } from "@/lib/zoho";
 import { GSTIN_RE, fromGstin } from "@/lib/gstin";
-import { CUSTOMER_FIELDS, EMAIL_MAX_BYTES, INDIA_STATES, type NewCustomer, QUOTE_FIELDS, QUOTE_SCOPES, type QuoteDetails, type QuoteLine, addContactPerson, upsertCoordinator, brochurePdf, connectQuotes, editItem, uploadBrochure, uploadPicture, createCustomer, createQuote, emailQuote, quotesInfo, updateQuote } from "@/lib/quotations";
+import { CUSTOMER_FIELDS, EMAIL_MAX_BYTES, INDIA_STATES, type NewCustomer, QUOTE_FIELDS, QUOTE_SCOPES, type QuoteDetails, type QuoteLine, addContactPerson, upsertCoordinator, brochurePdf, removeBrochure, connectQuotes, editItem, uploadBrochure, uploadPicture, createCustomer, createQuote, emailQuote, quotesInfo, updateQuote } from "@/lib/quotations";
 import type { ZohoLead } from "@/lib/types";
 import { makeCustomer } from "@/lib/newCustomer";
 import { findDraft, saveDraft } from "@/lib/zohoMail";
@@ -486,9 +486,10 @@ async function handlePOST(request: Request) {
     if (!canQuote(me)) return refused();
     return form?.get("tsEstimateId") ? sendTotalSupply(form, me) : sendEmail(form, me.name);
   }
-  const body = (await request.json().catch(() => ({}))) as { customerId?: string; contactPersonIds?: string[]; lines?: QuoteLine[]; details?: Partial<QuoteDetails>; send?: boolean; again?: boolean; newCustomer?: Partial<NewCustomer>; estimateId?: string; revise?: boolean; zia?: { request?: string; quote?: QuoteEmailInput }; addEmail?: { customerId?: string; firstName?: string; lastName?: string; email?: string }; editItem?: { id?: string; fields?: Partial<Record<keyof ItemFields, unknown>> }; wdPick?: { itemId?: string; path?: string; fileId?: string } };
+  const body = (await request.json().catch(() => ({}))) as { customerId?: string; contactPersonIds?: string[]; lines?: QuoteLine[]; details?: Partial<QuoteDetails>; send?: boolean; again?: boolean; newCustomer?: Partial<NewCustomer>; removeBrochure?: string; estimateId?: string; revise?: boolean; zia?: { request?: string; quote?: QuoteEmailInput }; addEmail?: { customerId?: string; firstName?: string; lastName?: string; email?: string }; editItem?: { id?: string; fields?: Partial<Record<keyof ItemFields, unknown>> }; wdPick?: { itemId?: string; path?: string; fileId?: string } };
   if (body.wdPick) return pickFromWorkdrive(body.wdPick, me);
   if (body.editItem) return saveItem(body.editItem, me);
+  if (body.removeBrochure !== undefined) return dropBrochure(String(body.removeBrochure), me);
   if (!canQuote(me)) return refused();
   if (body.newCustomer) return newCustomer(body.newCustomer);
   if (body.addEmail) return addEmail(body.addEmail, me.name);
@@ -606,12 +607,28 @@ async function pickFromWorkdrive(p: { itemId?: string; path?: string; fileId?: s
   return attachBrochure(id, () => workdrivePdf(path, fileId), me);
 }
 
+/** Remove brochure (owner, 1 Dec): like adding one, for every member; logged with the item's other changes. */
+async function dropBrochure(id: string, me: { id: string; name: string }): Promise<Response> {
+  if (!/^\d+$/.test(id)) return Response.json({ error: "Unknown item" }, { status: 400 });
+  try {
+    await removeBrochure(id);
+    const d = await db();
+    await d.collection<{ at: string; by: string; itemId: string; changes: object }>("itemEdits").insertOne({ at: new Date().toISOString(), by: me.name, itemId: id, changes: { brochure: { to: "" } } }).catch((x) => console.error("[quotations] brochure log failed:", x));
+    await d.collection<{ _id: string }>("kv").updateOne({ _id: "zoho_items", "items.id": id } as object, { $set: { "items.$.brochure": "" }, $unset: { "items.$.brochureId": "" } }).catch((x) => console.error("[quotations] item copy failed:", x));
+    return Response.json({ ok: true, brochure: "" });
+  } catch (e) {
+    console.error("[quotations] brochure removal failed:", e);
+    return Response.json({ error: e instanceof Error ? e.message : "Couldn't remove the brochure" }, { status: 502 });
+  }
+}
+
 async function attachBrochure(id: string, getFile: () => Promise<File>, me: { id: string; name: string }): Promise<Response> {
   try {
     const brochure = await uploadBrochure(id, await getFile());
     const d = await db();
     await d.collection<{ at: string; by: string; itemId: string; changes: object }>("itemEdits").insertOne({ at: new Date().toISOString(), by: me.name, itemId: id, changes: { brochure: { to: brochure } } }).catch((x) => console.error("[quotations] brochure log failed:", x));
-    await d.collection<{ _id: string }>("kv").updateOne({ _id: "zoho_items", "items.id": id } as object, { $set: { "items.$.brochure": brochure } }).catch((x) => console.error("[quotations] item copy failed:", x));
+    // The file's id is read again on the next Preview (the old one would show the replaced PDF).
+    await d.collection<{ _id: string }>("kv").updateOne({ _id: "zoho_items", "items.id": id } as object, { $set: { "items.$.brochure": brochure }, $unset: { "items.$.brochureId": "" } }).catch((x) => console.error("[quotations] item copy failed:", x));
     return Response.json({ ok: true, brochure });
   } catch (e) {
     console.error("[quotations] brochure failed:", e);

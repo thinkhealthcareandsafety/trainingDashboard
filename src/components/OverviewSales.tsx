@@ -6,6 +6,7 @@ import { useLive } from "@/lib/live";
 import { TrainingGoals } from "./Kpis";
 import { OverviewChart } from "./OverviewChart";
 import { OverviewFyChart } from "./OverviewFyChart";
+import { OverviewYears } from "./OverviewYears";
 import type { BoardTraining } from "@/lib/types";
 import { Skeleton } from "./ui";
 import { useSession } from "@/lib/session";
@@ -235,6 +236,8 @@ export function OverviewSales({ board, now }: { board: BoardTraining[] | null; n
               )}
             </div>
           ))}
+          {/* Every year since 2021, and two picked years month by month (owner, 1 Dec) */}
+          <OverviewYears person={tab} />
           <div className={height ? "min-h-[320px] flex-1" : "h-[360px]"}><OverviewChart points={points} /></div>
         </div>
       )}

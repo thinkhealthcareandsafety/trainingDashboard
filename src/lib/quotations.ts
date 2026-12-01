@@ -199,6 +199,16 @@ export async function uploadBrochure(id: string, file: File): Promise<string> {
   }
 }
 
+/** Takes the brochure off the item (owner, 1 Dec: "an option to delete brochure"); the file stays in Zoho's documents. */
+export async function removeBrochure(id: string): Promise<void> {
+  const c = await (await kv()).findOne({ _id: KEY });
+  if (!c) throw new Error("Zoho Books isn't connected for quotations yet — Admin connects it once");
+  const item = (await zohoGet<{ item?: Record<string, unknown> }>(`/items/${id}`)).item ?? {};
+  const j = await books(c, "PUT", `/items/${id}`, {}, { name: item.name, rate: item.rate, custom_fields: [{ customfield_id: BROCHURE_FIELD, value: "" }] });
+  const left = (j.item as { custom_field_hash?: Record<string, unknown> } | undefined)?.custom_field_hash?.cf_product_brochure;
+  if (left) throw new Error("Zoho Books answered, but the brochure is still on the item");
+}
+
 /**
  * Adds a picture to an item (owner, 4 Nov: "let me add pictures from here too"). Zoho documents replacing the main image, not adding one, so:
  * POST /items/{id}/images, which keeps the pictures already there. Only an item with no main image may fall back to /image, which could
