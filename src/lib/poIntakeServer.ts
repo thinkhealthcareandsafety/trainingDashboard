@@ -51,6 +51,8 @@ export type PoDoc = {
 };
 
 const pos = async () => (await db()).collection<PoDoc>("logiPos");
+/** With the PI made (here or in Zoho) there's no stock to check (owner, 1 Dec): that step counts as done. */
+const stepsOf = (d: Pick<PoDoc, "steps" | "pi">): PoDoc["steps"] => (d.pi && !d.steps.stock ? { ...d.steps, stock: { at: d.pi.at, by: `PI ${d.pi.number}` } } : d.steps);
 const kv = async () => (await db()).collection<{ _id: string; at?: string; error?: string }>("kv");
 const newId = () => `po_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 const now = () => new Date().toISOString();
@@ -461,7 +463,8 @@ export async function poList(showHidden = false): Promise<PoView[]> {
     ...d,
     hasPdf: d.size > 0,
     textLength: lens.get(d._id) ?? 0,
-    step: stepOf(d.steps),
+    steps: stepsOf(d),
+    step: stepOf(stepsOf(d)),
     ships: d.pi ? shipmentsOf(ships, d.pi.number, piInv.get(d.pi.number) ?? []) : [],
     lines: d.lines.map((l) => {
       const it = l.itemId ? byId.get(l.itemId) : undefined;
@@ -834,13 +837,15 @@ export async function dropQuote(id: string): Promise<void> {
 export async function markStep(id: string, step: PoStep, undo: boolean, by: string, note?: unknown): Promise<void> {
   const d = await one(id);
   const keys = PO_STEPS.map((s) => s.key);
+  const steps = stepsOf(d);
   if (undo) {
-    const last = [...keys].reverse().find((k) => d.steps[k]);
+    const last = [...keys].reverse().find((k) => steps[k]);
+    if (last && !d.steps[last]) throw new Error("That step counts as done because the PI is made.");
     if (last !== step || step === "received") throw new Error("Only the last step done can be undone.");
     await (await pos()).updateOne({ _id: id }, { $unset: { [`steps.${step}`]: "" } });
     return;
   }
-  if (stepOf(d.steps) !== step) throw new Error("Do the steps in order.");
+  if (stepOf(steps) !== step) throw new Error("Do the steps in order.");
   const text = typeof note === "string" ? note.replace(/\s+/g, " ").trim().slice(0, 300) : "";
   await (await pos()).updateOne({ _id: id }, { $set: { [`steps.${step}`]: { at: now(), by, ...(text ? { note: text } : {}) } } });
 }
