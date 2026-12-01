@@ -342,7 +342,6 @@ async function joinZohoTwins(): Promise<void> {
   const { poKey } = await import("./poMatch");
   const keys = new Set(open.map((d) => poKey(d.poNumber)).filter(Boolean));
   const qids = new Set(open.map((d) => d.quote?.id).filter((x): x is string => Boolean(x)));
-  if (!keys.size && !qids.size) return;
   const twins = (await col.find({ "source.kind": "zoho", pi: { $exists: true } }, { projection: { poNumber: 1, quote: 1, pi: 1, steps: 1, hidden: 1 } }).toArray())
     .filter((z) => keys.has(poKey(z.poNumber)) || (z.quote?.id && qids.has(z.quote.id)));
   const used = new Set<string>();
@@ -363,6 +362,39 @@ async function joinZohoTwins(): Promise<void> {
     const res = await col.updateOne({ _id: d._id, pi: { $exists: false } }, { $set: set });
     if (res.modifiedCount) await col.deleteOne({ _id: pick._id, "source.kind": "zoho" });
   }
+  // No order made from it (training-only lines, older, or not brought in yet): Zoho's PI list itself (our copy).
+  const left = await col.find({ _id: { $in: open.map((d) => d._id) }, pi: { $exists: false }, customerId: { $exists: true } }, { projection: { pdf: 0, text: 0 } }).toArray();
+  if (!left.length) return;
+  const sos = await (await db()).collection<{ id: string; row: Record<string, unknown> }>("salesDocs").find({ kind: "salesorders", "row.customer_id": { $in: [...new Set(left.map((d) => d.customerId!))] } }).toArray();
+  for (const d of left) {
+    const so = piAmong(d, sos.map((s) => ({ ...s.row, salesorder_id: s.id })), poKey);
+    if (so) await attachPi(d, so);
+  }
+}
+
+type SoLite = Record<string, unknown>;
+/** The one PI (not void) of this customer with this PO number, else answering this quotation; none when unclear. */
+function piAmong(d: PoDoc, sos: SoLite[], poKey: (x: unknown) => string): SoLite | undefined {
+  const mine = sos.filter((s) => String(s.customer_id ?? "") === d.customerId && !/void/i.test(String(s.status ?? "")));
+  const k = poKey(d.poNumber);
+  const byPo = k ? mine.filter((s) => poKey(s.cf_purchase_order_number) === k || poKey(s.reference_number) === k) : [];
+  const qn = d.quote?.number;
+  const byQuote = qn ? mine.filter((s) => String(s.reference_number ?? "").trim() === qn) : [];
+  if (byPo.length === 1) return byPo[0];
+  if (byPo.length > 1) { const both = byPo.filter((s) => byQuote.includes(s)); return both.length === 1 ? both[0] : undefined; }
+  return byQuote.length === 1 && (!k || !poKey(byQuote[0].cf_purchase_order_number)) ? byQuote[0] : undefined;
+}
+
+/** Shows a PI already in Zoho on the order (an invoiced one counts as done, like the ones brought in from Zoho). */
+async function attachPi(d: PoDoc, so: SoLite): Promise<{ number: string; poAttached: boolean }> {
+  const number = String(so.salesorder_number ?? "");
+  const at = `${String(so.date ?? "").slice(0, 10) || now().slice(0, 10)}T09:00:00.000Z`;
+  const by = "Zoho Books";
+  const invoiced = /invoiced/.test(String(so.status ?? "")) && !/partially/.test(String(so.status ?? ""));
+  const steps = invoiced ? { ...Object.fromEntries(PO_STEPS.map((x) => [x.key, { at, by }])), ...d.steps } : d.steps;
+  const poAttached = so.has_attachment === true;
+  await (await pos()).updateOne({ _id: d._id, pi: { $exists: false } }, { $set: { pi: { id: String(so.salesorder_id ?? ""), number, at, by, poAttached }, steps } });
+  return { number, poAttached };
 }
 
 export async function poList(showHidden = false): Promise<PoView[]> {
@@ -697,13 +729,21 @@ export async function makeQuote(id: string, send: boolean, me: { id: string; nam
 }
 
 /** The PI from the PO's quotation, with the PO number on it and the PO's PDF attached. */
-export async function makePi(id: string, me: { id: string; name: string }): Promise<{ number: string; poAttached: boolean }> {
+export async function makePi(id: string, me: { id: string; name: string }): Promise<{ number: string; poAttached: boolean; existed?: boolean }> {
   const { convertToPerforma, salespersonFor } = await import("./performa");
   const { attachPiPo } = await import("./piFiles");
   const { itemSets } = await import("./zoho");
   const d = await one(id);
   if (d.pi) throw new Error(`The PI ${d.pi.number} is already made for this PO.`);
   if (!d.quote) throw new Error("Pick the quotation first (or make one from the PO).");
+  // Already made in Zoho (maybe minutes ago): that one is shown, never a second (owner, 1 Dec).
+  if (d.customerId) {
+    const { poKey } = await import("./poMatch");
+    const { booksApi } = await import("./quotations");
+    const sos = ((await booksApi("GET", `/salesorders?customer_id=${encodeURIComponent(d.customerId)}&per_page=200&sort_column=date&sort_order=D`)).salesorders ?? []) as SoLite[];
+    const so = piAmong(d, sos, poKey);
+    if (so) return { ...(await attachPi(d, so)), existed: true };
+  }
   // Two clicks / two people: the second waits for nothing — the PO is marked while Zoho works.
   const lock = await (await pos()).updateOne({ _id: id, pi: { $exists: false }, piBusy: { $exists: false } } as never, { $set: { piBusy: now() } } as never);
   if (!lock.modifiedCount) throw new Error("The PI is being made already. Refresh in a minute.");
