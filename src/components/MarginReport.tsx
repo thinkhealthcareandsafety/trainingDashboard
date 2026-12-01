@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { type Check, type Deal, type Group, M_PEOPLE, M_PERIODS, type MPeriod, type OpenQuote, type Rise, type Tot, WHY } from "@/lib/margin";
+import { type Check, type Deal, type FyMonth, type Group, M_PEOPLE, M_PERIODS, type MPeriod, type OpenQuote, type Rise, type Tot, WHY } from "@/lib/margin";
 import { type PersonKey, inrShort } from "@/lib/overviewMath";
 import { Skeleton } from "./ui";
 
@@ -16,6 +16,7 @@ type Top = {
   prev?: { profit: number; pct: number | null; label: string } | null;
   months: { key: string; label: string; profit: number; pct: number | null }[];
   years: ({ key: number; label: string } & Tot)[];
+  fyMonths?: Record<number, FyMonth[]>;
   people: ({ key: PersonKey; label: string } & Tot)[];
   training: number; unread: number; refreshedAt: string | null; error?: string;
 };
@@ -117,7 +118,6 @@ function Summary({ t, who, kind, pick }: { t: Top; who: PersonKey; kind: MPeriod
   const best = Math.max(1, ...t.people.map((p) => Math.abs(p.profit)));
   const bars = kind === "all" ? t.years.map((y) => ({ key: String(y.key), label: y.label.replace("FY ", ""), profit: y.profit, pct: y.pct })) : t.months;
   const tall = Math.max(1, ...bars.map((b) => Math.abs(b.profit)));
-  const step = (k: number) => { const a = bars[k - 1]?.pct, b = bars[k]?.pct; return k > 0 && a != null && b != null ? b - a : null; };
   return (
     <div className="space-y-5">
       <p className="max-w-[70ch] text-[17px] font-medium leading-snug text-ink">{sentence(t, name, kind)}</p>
@@ -139,12 +139,11 @@ function Summary({ t, who, kind, pick }: { t: Top; who: PersonKey; kind: MPeriod
         <figure className="min-w-0 rounded-[20px] bg-surface-2/60 px-4 py-4">
           <figcaption className="px-1 text-[13.5px] font-medium text-muted">{kind === "all" ? "Margin each year" : "Margin each month, the last 12"}</figcaption>
           <div className="mt-3 flex h-[210px] items-end gap-1.5 sm:gap-2">
-            {bars.map((b, k) => (
-              <div key={b.key} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1" title={`${b.label}: ${inrShort(b.profit)} · ${pct(b.pct)}${step(k) !== null ? ` · ${step(k)! >= 0 ? "+" : "−"}${Math.abs(step(k)!).toFixed(1)} pts on ${bars[k - 1].label}` : ""}`}>
+            {bars.map((b) => (
+              <div key={b.key} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1" title={`${b.label}: ${inrShort(b.profit)} · ${pct(b.pct)}`}>
                 <span className="num text-[11px] font-semibold text-ink-2">{b.pct === null ? "" : `${b.pct.toFixed(0)}%`}</span>
                 <span className={`w-full max-w-[44px] rounded-[8px] ${b.profit < 0 ? "bg-high" : "bg-brand"}`} style={{ height: `${Math.max(b.profit ? 2 : 0, (Math.abs(b.profit) / tall) * 74)}%` }} />
                 <span className="num max-w-full truncate text-[11px] text-muted">{b.label}</span>
-                <span className={`num h-3.5 text-[10.5px] font-semibold leading-none ${step(k) === null ? "" : step(k)! >= 0 ? "text-low" : "text-high"}`}>{step(k) === null ? "" : `${step(k)! >= 0 ? "▲" : "▼"}${Math.abs(step(k)!).toFixed(0)}`}</span>
               </div>
             ))}
           </div>
@@ -164,8 +163,82 @@ function Summary({ t, who, kind, pick }: { t: Top; who: PersonKey; kind: MPeriod
           <p className="mt-4 text-[12.5px] text-muted">Others’ sales count only in the company.{t.unread ? ` ${t.unread} new ${t.unread === 1 ? "invoice" : "invoices"} not read yet.` : ""}</p>
         </div>
       </div>
+      {t.fyMonths && Object.keys(t.fyMonths).length > 0 && <TwoYears m={t.fyMonths} />}
     </div>
   );
+}
+
+const MONTHS = ["Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb", "Mar"];
+const fyLabel = (fy: number) => `${fy}-${String(fy + 1).slice(2)}`;
+
+/** Two years of his choosing, month by month: sold, margin in ₹ and % (owner, 1 Dec; like the Overview's). */
+function TwoYears({ m }: { m: Record<number, FyMonth[]> }) {
+  const fys = Object.keys(m).map(Number).sort((a, b) => a - b);
+  const [a, setA] = useState(fys[fys.length - 1]);
+  const [b, setB] = useState(fys[fys.length - 2] ?? fys[fys.length - 1]);
+  const sum = (fy: number): FyMonth => {
+    const xs = (m[fy] ?? []).filter((x): x is NonNullable<FyMonth> => Boolean(x));
+    const sale = xs.reduce((n, x) => n + x.sale, 0), profit = xs.reduce((n, x) => n + x.profit, 0);
+    return { sale, profit, pct: sale > 0 ? (profit / sale) * 100 : null };
+  };
+  const sel = "h-8 rounded-lg border border-line bg-surface px-2 text-[13px] font-semibold text-ink";
+  const td = "num px-2.5 py-1.5 text-right";
+  // The first year's cells: its margin green when it beat the second year's same month, red when it didn't.
+  const cells = (x: FyMonth | undefined, first: boolean, other?: FyMonth) => {
+    if (!x) return <><td className={`${td} text-muted`}>—</td><td className={`${td} text-muted`}>—</td><td className={`${td} text-muted ${first ? "" : "pr-5"}`}>—</td></>;
+    const tone = x.profit < 0 ? "text-high" : first && other ? (x.profit >= other.profit ? "text-low" : "text-high") : first ? "text-ink" : "text-muted";
+    return <>
+      <td className={`${td} ${first ? "text-ink-2" : "text-muted"}`}>{inrShort(x.sale)}</td>
+      <td className={`${td} font-semibold ${tone}`}>{inrShort(x.profit)}</td>
+      <td className={`${td} ${first ? "font-semibold text-ink" : "pr-5 text-muted"}`}>{pct(x.pct)}</td>
+    </>;
+  };
+  const tA = sum(a), tB = sum(b);
+  return (
+    <section className="min-w-0 overflow-hidden rounded-[20px] bg-surface-2/60" aria-label="Two years, month by month">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-5 pt-4">
+        <p className="text-[13.5px] font-medium text-muted">Month by month · two years</p>
+        <div className="flex items-center gap-2 text-[13px] text-muted">
+          <select className={`${sel} text-brand`} value={a} onChange={(e) => setA(Number(e.target.value))} aria-label="First year">{fys.map((f) => <option key={f} value={f}>{fyLabel(f)}</option>)}</select>
+          against
+          <select className={sel} value={b} onChange={(e) => setB(Number(e.target.value))} aria-label="Second year">{fys.map((f) => <option key={f} value={f}>{fyLabel(f)}</option>)}</select>
+        </div>
+      </div>
+      <div className="no-scrollbar mt-2 overflow-x-auto">
+        <table className="w-full min-w-[620px] text-[13.5px]">
+          <thead className="text-[12px] text-muted">
+            <tr><th /><th colSpan={3} className="px-2.5 pt-1 text-right font-semibold text-brand">{fyLabel(a)}</th><th colSpan={3} className="px-2.5 pr-5 pt-1 text-right font-medium">{fyLabel(b)}</th></tr>
+            <tr className="border-b border-line">
+              <th className="px-5 py-1.5 text-left font-medium">Month</th>
+              <Heads last={false} /><Heads last />
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line/60">
+            {MONTHS.map((mo, s) => (
+              <tr key={mo}>
+                <td className="px-5 py-1.5 font-medium text-ink-2">{mo}</td>
+                {cells(m[a]?.[s] ?? undefined, true, m[b]?.[s] ?? undefined)}
+                {cells(m[b]?.[s] ?? undefined, false)}
+              </tr>
+            ))}
+            <tr className="border-t border-line font-semibold">
+              <td className="px-5 py-2 text-ink">Total</td>
+              {cells(tA, true, tB)}
+              {cells(tB, false)}
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p className="px-5 pb-3 pt-2 text-[12px] text-muted">Before GST, goods only. The first year&apos;s margin is green when it beat the same month of the second year, red when it didn&apos;t.</p>
+    </section>
+  );
+}
+function Heads({ last }: { last: boolean }) {
+  return <>
+    <th className="px-2.5 py-1.5 text-right font-medium">Sold</th>
+    <th className="px-2.5 py-1.5 text-right font-medium">Margin</th>
+    <th className={`px-2.5 py-1.5 text-right font-medium ${last ? "pr-5" : ""}`}>%</th>
+  </>;
 }
 
 type Payload = { deals?: Deal[]; quotes?: OpenQuote[]; items?: Group[]; brands?: Group[]; customers?: Group[]; rises?: Rise[]; checks?: Check[]; freight?: { charged: number; cost: number }; error?: string };

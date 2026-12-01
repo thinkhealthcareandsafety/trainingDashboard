@@ -106,6 +106,29 @@ export function months(lines: Judged[], on: string): { key: string; label: strin
   }
   return out;
 }
+/**
+ * Every financial year's twelve months, April first (owner, 1 Dec: "comparison from last year, like the Overview's"):
+ * sold, profit and margin per month; months after `on` are null.
+ */
+export type FyMonth = { sale: number; profit: number; pct: number | null } | null;
+export function fyMonths(lines: Judged[], on: string): Record<number, FyMonth[]> {
+  const by = new Map<string, Judged[]>();
+  for (const l of lines) {
+    if (l.date > on) continue;
+    const k = l.date.slice(0, 7);
+    (by.get(k) ?? by.set(k, []).get(k)!).push(l);
+  }
+  const fys = new Set([...by.keys()].map((k) => fyStart(`${k}-01`)));
+  const out: Record<number, FyMonth[]> = {};
+  for (const fy of fys) out[fy] = Array.from({ length: 12 }, (_, s) => {
+    const key = `${s < 9 ? fy : fy + 1}-${String(((s + 3) % 12) + 1).padStart(2, "0")}`;
+    if (key > on.slice(0, 7)) return null;
+    const t = total(by.get(key) ?? []);
+    return { sale: t.sale, profit: t.profit, pct: t.pct };
+  });
+  return out;
+}
+
 /** One per financial year, oldest first. */
 export function years(lines: Judged[]): ({ key: number; label: string } & Tot)[] {
   const by = new Map<number, Judged[]>();

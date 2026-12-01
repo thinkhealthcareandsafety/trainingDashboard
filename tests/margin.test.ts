@@ -1,7 +1,7 @@
 // The margin report (owner, 25 Nov): what counts, what is left out, and who may see it.
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { type MLine, against, previous, checks, deals, freight, groups, judge, marginFacts, months, of, openQuotes, rises, span, total, within, years } from "@/lib/margin";
+import { type MLine, against, previous, fyMonths, checks, deals, freight, groups, judge, marginFacts, months, of, openQuotes, rises, span, total, within, years } from "@/lib/margin";
 import { canSeeMargin } from "@/lib/roles";
 import { GET } from "@/app/api/overview/margin/route";
 import { summaryTables } from "@/lib/summaryTables";
@@ -81,4 +81,19 @@ test("against the whole period before: yesterday, last week, last month, last FY
   assert.equal(previous(j, "year", "2026-12-01")!.profit, 100);
   assert.equal(previous(j, "year", "2026-12-01")!.label, "last year (FY 25-26)");
   assert.equal(previous(j, "all", "2026-12-01"), null);
+});
+
+test("each financial year's months, April first, for two years side by side (owner, 1 Dec)", () => {
+  const j = judge([
+    l("A", 100, 60, { date: "2025-04-10" }),
+    l("B", 200, 150, { date: "2026-03-05" }),
+    l("C", 300, 200, { date: "2026-04-02" }),
+  ]);
+  const m = fyMonths(j, "2026-06-15");
+  assert.deepEqual(Object.keys(m).sort(), ["2025", "2026"]);
+  assert.equal(m[2025][0]!.profit, 40); // April 2025
+  assert.equal(m[2025][11]!.profit, 50); // March 2026
+  assert.equal(m[2025][5]!.sale, 0); // a month with nothing sold
+  assert.equal(m[2026][0]!.profit, 100);
+  assert.equal(m[2026][3], null); // July 2026 hasn't come
 });
