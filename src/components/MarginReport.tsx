@@ -12,6 +12,8 @@ import { Skeleton } from "./ui";
 
 type Top = {
   on: string; total: Tot; last: { profit: number; pct: number | null; label: string } | null;
+  /** The whole period before: yesterday, last week, last month, last FY (1 Dec). */
+  prev?: { profit: number; pct: number | null; label: string } | null;
   months: { key: string; label: string; profit: number; pct: number | null }[];
   years: ({ key: number; label: string } & Tot)[];
   people: ({ key: PersonKey; label: string } & Tot)[];
@@ -87,6 +89,18 @@ function Body() {
   );
 }
 
+/** This period against the one before it: ₹ more or less, and the margin % up or down in points. */
+function Diff({ now, then }: { now: Tot; then: { profit: number; pct: number | null; label: string } }) {
+  const d = now.profit - then.profit, up = d >= 0;
+  const pts = now.pct !== null && then.pct !== null ? now.pct - then.pct : null;
+  return (
+    <p className={`num mt-3 text-[13px] font-semibold ${up ? "text-low" : "text-high"}`} title={`${then.label}: ${inrShort(then.profit)} · ${pct(then.pct)}`}>
+      {up ? "▲" : "▼"} {inrShort(Math.abs(d))} {up ? "more" : "less"} than {then.label}{pts !== null && ` · margin ${pts >= 0 ? "+" : "−"}${Math.abs(pts).toFixed(1)} pts`}
+      <span className="block font-normal text-muted">{then.label}: {inrShort(then.profit)} · {pct(then.pct)}</span>
+    </p>
+  );
+}
+
 /** The one plain sentence. */
 function sentence(t: Top, name: string, kind: MPeriod): string {
   const x = t.total, who = name === "Company" ? "we" : name;
@@ -103,6 +117,7 @@ function Summary({ t, who, kind, pick }: { t: Top; who: PersonKey; kind: MPeriod
   const best = Math.max(1, ...t.people.map((p) => Math.abs(p.profit)));
   const bars = kind === "all" ? t.years.map((y) => ({ key: String(y.key), label: y.label.replace("FY ", ""), profit: y.profit, pct: y.pct })) : t.months;
   const tall = Math.max(1, ...bars.map((b) => Math.abs(b.profit)));
+  const step = (k: number) => { const a = bars[k - 1]?.pct, b = bars[k]?.pct; return k > 0 && a != null && b != null ? b - a : null; };
   return (
     <div className="space-y-5">
       <p className="max-w-[70ch] text-[17px] font-medium leading-snug text-ink">{sentence(t, name, kind)}</p>
@@ -111,7 +126,8 @@ function Summary({ t, who, kind, pick }: { t: Top; who: PersonKey; kind: MPeriod
           <p className="text-[13.5px] font-medium text-muted">{name} · {WORD[kind].toLowerCase()}</p>
           <p className={`num mt-1 text-[38px] font-semibold leading-none tracking-[-0.03em] ${x.profit < 0 ? "text-high" : "text-ink"}`}>{inrShort(x.profit)}</p>
           <p className="num mt-2 text-[20px] font-semibold text-brand">{pct(x.pct)}</p>
-          {t.last && <p className={`num mt-3 text-[13px] ${up ? "text-low" : "text-high"}`}>{up ? "▲" : "▼"} {inrShort(t.last.profit)} · {pct(t.last.pct)} {t.last.label}</p>}
+          {t.prev && <Diff now={x} then={t.prev} />}
+          {t.last && <p className={`num mt-1.5 text-[13px] ${up ? "text-low" : "text-high"}`}>{up ? "▲" : "▼"} {inrShort(t.last.profit)} · {pct(t.last.pct)} {t.last.label}</p>}
           <dl className="num mt-4 space-y-1 text-[13px] text-ink-2">
             <div className="flex justify-between gap-3"><dt className="text-muted">Sold (before GST)</dt><dd>{inrShort(x.sale)}</dd></div>
             <div className="flex justify-between gap-3"><dt className="text-muted">Cost us</dt><dd>{inrShort(x.cost)}</dd></div>
@@ -123,11 +139,12 @@ function Summary({ t, who, kind, pick }: { t: Top; who: PersonKey; kind: MPeriod
         <figure className="min-w-0 rounded-[20px] bg-surface-2/60 px-4 py-4">
           <figcaption className="px-1 text-[13.5px] font-medium text-muted">{kind === "all" ? "Margin each year" : "Margin each month, the last 12"}</figcaption>
           <div className="mt-3 flex h-[210px] items-end gap-1.5 sm:gap-2">
-            {bars.map((b) => (
-              <div key={b.key} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1" title={`${b.label}: ${inrShort(b.profit)} · ${pct(b.pct)}`}>
+            {bars.map((b, k) => (
+              <div key={b.key} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1" title={`${b.label}: ${inrShort(b.profit)} · ${pct(b.pct)}${step(k) !== null ? ` · ${step(k)! >= 0 ? "+" : "−"}${Math.abs(step(k)!).toFixed(1)} pts on ${bars[k - 1].label}` : ""}`}>
                 <span className="num text-[11px] font-semibold text-ink-2">{b.pct === null ? "" : `${b.pct.toFixed(0)}%`}</span>
                 <span className={`w-full max-w-[44px] rounded-[8px] ${b.profit < 0 ? "bg-high" : "bg-brand"}`} style={{ height: `${Math.max(b.profit ? 2 : 0, (Math.abs(b.profit) / tall) * 74)}%` }} />
                 <span className="num max-w-full truncate text-[11px] text-muted">{b.label}</span>
+                <span className={`num h-3.5 text-[10.5px] font-semibold leading-none ${step(k) === null ? "" : step(k)! >= 0 ? "text-low" : "text-high"}`}>{step(k) === null ? "" : `${step(k)! >= 0 ? "▲" : "▼"}${Math.abs(step(k)!).toFixed(0)}`}</span>
               </div>
             ))}
           </div>

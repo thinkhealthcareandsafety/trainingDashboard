@@ -80,6 +80,22 @@ export function against(lines: Judged[], kind: MPeriod, on: string): { profit: n
   return { profit: t.profit * share, pct: t.pct, label: `last year’s average ${kind}` };
 }
 
+/**
+ * The whole period before this one (owner, 1 Dec: "difference between this and previous"): yesterday, last week (Mon–Sun),
+ * last month, last financial year. Its own margin, as it ended.
+ */
+export function previous(lines: Judged[], kind: MPeriod, on: string): { profit: number; pct: number | null; label: string } | null {
+  if (kind === "all") return null;
+  const d = new Date(`${on}T00:00:00Z`), ymd = (x: Date) => x.toISOString().slice(0, 10), shift = (n: number) => ymd(new Date(d.getTime() + n * 86_400_000));
+  let from: string, to: string, label: string;
+  if (kind === "day") { from = to = shift(-1); label = "yesterday"; }
+  else if (kind === "week") { const back = (d.getUTCDay() + 6) % 7; from = shift(-back - 7); to = shift(-back - 1); label = "last week"; }
+  else if (kind === "month") { from = ymd(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1))); to = ymd(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 0))); label = "last month"; }
+  else { const y = fyStart(on) - 1; from = `${y}-04-01`; to = `${y + 1}-03-31`; label = `last year (${fyName(y)})`; }
+  const t = total(within(lines, from, to));
+  return { profit: t.profit, pct: t.pct, label };
+}
+
 /** Month by month, the 12 up to `on`'s. */
 export function months(lines: Judged[], on: string): { key: string; label: string; profit: number; pct: number | null }[] {
   const out = [];

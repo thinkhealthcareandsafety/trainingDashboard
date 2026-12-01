@@ -1,7 +1,7 @@
 import { after } from "next/server";
 import { signedInMember, unauthorized } from "@/lib/auth";
 import { canSeeMargin } from "@/lib/roles";
-import { M_PEOPLE, M_PERIODS, against, checks, deals, freight, groups, months, of, rises, span, total, within, years } from "@/lib/margin";
+import { M_PEOPLE, M_PERIODS, against, previous, checks, deals, freight, groups, months, of, rises, span, total, within, years } from "@/lib/margin";
 import { marginData, renewIfOld } from "@/lib/marginServer";
 import { indiaNow } from "@/lib/overviewReportSend";
 
@@ -38,7 +38,7 @@ export async function GET(request: Request) {
     try { after(renewIfOld); } catch { /* outside a request (tests) */ }
     const all = within(data.lines, s.from, s.to);
     return json({
-      on, total: total(now), last: against(mine, kind, on), months: months(mine, on), years: years(mine),
+      on, total: total(now), last: against(mine, kind, on), prev: previous(mine, kind, on), months: months(mine, on), years: years(mine),
       people: M_PEOPLE.filter((p) => p.key !== "all").map((p) => ({ key: p.key, label: p.label, ...total(of(all, p.key)) })),
       training: data.training.filter((t) => t.date >= s.from && t.date <= s.to && isMine(t.person)).reduce((n, t) => n + t.amount, 0),
       unread: data.unread, refreshedAt: data.refreshedAt,

@@ -1,7 +1,7 @@
 // The margin report (owner, 25 Nov): what counts, what is left out, and who may see it.
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { type MLine, against, checks, deals, freight, groups, judge, marginFacts, months, of, openQuotes, rises, span, total, within, years } from "@/lib/margin";
+import { type MLine, against, previous, checks, deals, freight, groups, judge, marginFacts, months, of, openQuotes, rises, span, total, within, years } from "@/lib/margin";
 import { canSeeMargin } from "@/lib/roles";
 import { GET } from "@/app/api/overview/margin/route";
 import { summaryTables } from "@/lib/summaryTables";
@@ -65,4 +65,20 @@ test("the email: margin first in the PDF's tables, never in the email's own text
   assert.match(JSON.stringify(doc.sections[0]), /cost to check/);
   assert.doesNotMatch(summaryEmail({ ...facts, margin: marginFacts(j, [], "2026-11-25", true, 0) }).html, />[^<]*margin/i);
   assert.ok(!summaryTables(facts).sections.some((s) => /margin/i.test(s.title)));
+});
+
+test("against the whole period before: yesterday, last week, last month, last FY (owner, 1 Dec)", () => {
+  const j = judge([
+    l("A", 100, 60, { date: "2026-11-30" }), // Monday 30 Nov: yesterday of 1 Dec, last month, this week
+    l("B", 200, 100, { date: "2026-11-27" }), // Friday: last week
+    l("C", 400, 300, { date: "2025-05-10" }), // FY 25-26
+    l("D", 50, 10, { date: "2026-12-01" }),
+  ]);
+  assert.equal(previous(j, "day", "2026-12-01")!.profit, 40);
+  assert.equal(previous(j, "day", "2026-12-01")!.label, "yesterday");
+  assert.equal(previous(j, "week", "2026-12-01")!.profit, 100); // Mon 23 – Sun 29 Nov
+  assert.equal(previous(j, "month", "2026-12-01")!.profit, 140); // all of November
+  assert.equal(previous(j, "year", "2026-12-01")!.profit, 100);
+  assert.equal(previous(j, "year", "2026-12-01")!.label, "last year (FY 25-26)");
+  assert.equal(previous(j, "all", "2026-12-01"), null);
 });
