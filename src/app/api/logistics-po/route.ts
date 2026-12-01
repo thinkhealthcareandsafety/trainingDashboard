@@ -4,7 +4,7 @@ import { SURESHIP_URL, refreshShipments, saveSureship, sureshipInfo } from "@/li
 import { isLogisticsUser } from "@/lib/logistics";
 import { isPoStep } from "@/lib/poIntake";
 import {
-  addPoUpload, checkPoMail, createItemForLine, customerSearch, linkSs, ssChoices, dropQuote, hidePo, isDuePo, itemChoices, mailState, makePi, makeQuote, markStep,
+  addPoUpload, checkPoMail, createItemForLine, customerSearch, linkSs, newCustomerFor, ssChoices, dropQuote, hidePo, isDuePo, itemChoices, mailState, makePi, makeQuote, markStep,
   pickQuote, poList, poPdf, poText, orderQuotes, quoteRows, quotesFor, shipTo, startFromQuote, rereadPo, saveLine, savePoPicture, setCustomer, setPoNumber, suggestions,
 } from "@/lib/poIntakeServer";
 
@@ -20,12 +20,13 @@ export const maxDuration = 60;
  *  GET ?items=1           — items to pick (name, rate, stock)
  *  GET ?ssItems=1         — SureShip's Manual stock items (to pick one for our item)
  *  GET ?suggest=<words>   — closest items for a line
- *  GET ?customers=<q>     — customers by name
+ *  GET ?customers=<q>     — customers by name / email (our copy, then Zoho Books itself)
+ *  GET ?customerForm=1    — what the new-customer form needs (states, Zoho's Type / Sector choices)
  *  GET ?openQuotes=1     — the quotations with no order yet (Waiting for PO tab)
  *  GET ?quotes=<id>       — the customer's quotations, best match for this PO first
  *  POST multipart file    — a PO added by hand
  *  POST { action: "sureship", email, password } — Admin saves SureShip's login; { action: "refreshShips" } — read SureShip now
- *  POST { action, id, … } — ssLink (itemId, ssId) | checkMail | customer | poNumber | line | createItem | pickQuote | dropQuote | makeQuote | makePi | step | hide | reread | picture
+ *  POST { action, id, … } — ssLink (itemId, ssId) | checkMail | customer | poNumber | line | createItem | pickQuote | dropQuote | makeQuote | makePi | newCustomer | step | hide | reread | picture
  */
 
 const ID = /^po_[a-z0-9]{6,20}$/;
@@ -65,6 +66,10 @@ export async function GET(request: Request) {
     if (q.get("openQuotes")) return json({ quotes: await quoteRows(await orderQuotes()), canMake: canConvertInvoices(me) });
     const s = q.get("suggest");
     if (s !== null) return json({ suggest: await suggestions(s.slice(0, 300)) });
+    if (q.get("customerForm")) {
+      const { CUSTOMER_FIELDS, INDIA_STATES, quotesInfo } = await import("@/lib/quotations");
+      return json({ states: INDIA_STATES, customerTypes: CUSTOMER_FIELDS.type.options, customerSectors: CUSTOMER_FIELDS.sector.options, connected: await quotesInfo(), live: process.env.VERCEL_ENV === "production" });
+    }
     const c = q.get("customers");
     if (c !== null) return json({ customers: await customerSearch(c.slice(0, 80)) });
     const qid = q.get("quotes");
@@ -143,6 +148,9 @@ export async function POST(request: Request) {
         if (!ZID.test(String(b.customerId ?? ""))) return json({ error: "Pick a customer" }, 400);
         await setCustomer(id, String(b.customerId));
         return json({ ok: true });
+      case "newCustomer":
+        if (process.env.VERCEL_ENV !== "production") return json({ error: "Only the live site creates customers in Zoho Books" }, 409);
+        return json({ ok: true, customer: await newCustomerFor(id, (b.customer ?? {}) as Record<string, unknown>) });
       case "poNumber":
         await setPoNumber(id, b.value);
         return json({ ok: true });

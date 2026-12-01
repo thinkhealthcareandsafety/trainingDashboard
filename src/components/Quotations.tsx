@@ -28,7 +28,7 @@ import { QuoteStory } from "./QuoteStory";
  */
 
 type Last = { id?: string; date: string; number: string; amount: number; status: string; /** Shikha only: she emailed it from her login. */ mine?: boolean };
-type Customer = { id: string; name: string; email: string | null; phone: string | null; sector: string | null; type: string | null; lastQuote: Last | null; lastInvoice: string | null };
+export type Customer = { id: string; name: string; email: string | null; phone: string | null; sector: string | null; type: string | null; lastQuote: Last | null; lastInvoice: string | null };
 type ListRes = { connected: { connectedAt: string; connectedBy: string; newCustomers: boolean } | null; scopes: string; states: [string, string][]; admin: boolean; live: boolean; customerTypes: string[]; customerSectors: string[]; total: number; page: number; pageSize: number; sectors: string[]; types: string[]; customers: Customer[]; error?: string };
 type Item = { id: string; active?: boolean; name: string; group: string | null; rate: number | null; gst: number | null; unit: string | null; stock: string | null; service: boolean; onHand: number | null; category: string | null; image: boolean | null; demand?: number; brochure?: string | null };
 /** A line to start a quotation with: an item ticked on the Items page, or a line of a customer's sheet (with its qty and our rate). */
@@ -1576,12 +1576,22 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 }
 
 /** "New quotation" (owner, 28 Oct: "another option to create quotation from scratch"): any customer, or a new one made in Zoho. */
-function NewQuote({ res, onPick, onClose }: { res: ListRes; onPick: (c: Customer) => void; onClose: () => void }) {
+/** What the new-customer form needs (the Quotations list, or Logistics Follow-ups' ?customerForm=1). */
+export type CustomerFormRes = Pick<ListRes, "states" | "customerTypes" | "customerSectors" | "connected" | "live">;
+type NewCustomerResult = { ok?: boolean; error?: string; customer?: { id: string; name: string } };
+/**
+ * "Who is it for?": a customer in Zoho, or a new one made there. Also Logistics Follow-ups' new customer (owner, 1 Dec:
+ * "the same as the quotation create customer modal"): its own heading, button and save (`onCreate`), opened on "new".
+ */
+export function NewQuote({ res, onPick, onClose, startTab = "find", startName = "", kicker = "New quotation", heading = "Who is it for?", pickLabel = "Quote", createLabel = "Create in Zoho and quote", onCreate }: {
+  res: CustomerFormRes; onPick: (c: Customer) => void; onClose: () => void; startTab?: "find" | "new"; startName?: string; kicker?: string; heading?: string; pickLabel?: string; createLabel?: string;
+  onCreate?: (n: Record<string, unknown>) => Promise<NewCustomerResult>;
+}) {
   useNoPageScroll();
-  const [tab, setTab] = useState<"find" | "new">("find");
-  const [q, setQ] = useState("");
+  const [tab, setTab] = useState<"find" | "new">(startTab);
+  const [q, setQ] = useState(startName);
   const [hits, setHits] = useState<Customer[]>([]);
-  const [n, setN] = useState({ kind: "business" as "business" | "individual", company: "", displayName: "", salutation: "", firstName: "", lastName: "", email: "", phone: "", workPhone: "", state: "MH", street: "", city: "", zip: "", gstin: "", type: "New Customer", sector: "" });
+  const [n, setN] = useState({ kind: "business" as "business" | "individual", company: startTab === "new" ? startName : "", displayName: "", salutation: "", firstName: "", lastName: "", email: "", phone: "", workPhone: "", state: "MH", street: "", city: "", zip: "", gstin: "", type: "New Customer", sector: "" });
   // A whole GSTIN decides the state, PAN and GST treatment (gstin.ts) — the state picker follows it.
   const gst = GSTIN_RE.test(n.gstin) ? fromGstin(n.gstin) : null;
   const stateCode = gst?.state ?? n.state;
@@ -1596,8 +1606,8 @@ function NewQuote({ res, onPick, onClose }: { res: ListRes; onPick: (c: Customer
   }, [q, tab]);
   const create = async () => {
     setState({ busy: true });
-    const r = await fetch("/api/quotations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ newCustomer: { ...n, state: stateCode } }) }).catch(() => null);
-    const j = r ? ((await r.json()) as { ok?: boolean; error?: string; customer?: { id: string; name: string } }) : { error: "Couldn't reach the server" };
+    const j: NewCustomerResult = onCreate ? await onCreate({ ...n, state: stateCode }).catch(() => ({ error: "Couldn't reach the server" }))
+      : await fetch("/api/quotations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ newCustomer: { ...n, state: stateCode } }) }).then((r) => r.json() as Promise<NewCustomerResult>).catch(() => ({ error: "Couldn't reach the server" }));
     if (!j.ok || !j.customer) return setState({ error: j.error ?? "Couldn't create the customer" });
     onPick({ id: j.customer.id, name: j.customer.name, email: n.email, phone: n.phone || null, sector: n.sector, type: n.type, lastQuote: null, lastInvoice: null });
   };
@@ -1616,11 +1626,11 @@ function NewQuote({ res, onPick, onClose }: { res: ListRes; onPick: (c: Customer
   const ready = (n.kind === "individual" || n.company.trim()) && n.firstName.trim() && n.lastName.trim() && n.email.trim() && n.sector && (!n.gstin || gst?.state);
   return (
     <div className="fade-in fixed inset-0 z-[70] grid place-items-center bg-black/30 p-3" onMouseDown={onClose}>
-      <div role="dialog" aria-label="New quotation" className="modal-in flex max-h-[94vh] w-full min-w-0 max-w-2xl lg:max-w-4xl flex-col rounded-2xl bg-surface shadow-pop" onMouseDown={(e) => e.stopPropagation()}>
+      <div role="dialog" aria-label={kicker} className="modal-in flex max-h-[94vh] w-full min-w-0 max-w-2xl lg:max-w-4xl flex-col rounded-2xl bg-surface shadow-pop" onMouseDown={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3 px-6 pt-5">
           <div>
-            <p className="text-[13px] font-semibold uppercase tracking-wide text-muted">New quotation</p>
-            <h3 className="text-[21px] font-bold tracking-tight text-ink">Who is it for?</h3>
+            <p className="text-[13px] font-semibold uppercase tracking-wide text-muted">{kicker}</p>
+            <h3 className="text-[21px] font-bold tracking-tight text-ink">{heading}</h3>
           </div>
           <button className={btn.quiet} onClick={onClose} aria-label="Close">✕</button>
         </div>
@@ -1635,7 +1645,7 @@ function NewQuote({ res, onPick, onClose }: { res: ListRes; onPick: (c: Customer
                 {hits.map((c) => (
                   <div key={c.id} className="flex items-center justify-between gap-3 py-2">
                     <div className="min-w-0"><div className="truncate font-medium text-ink">{c.name}</div><div className="truncate text-[13px] text-muted">{c.email ?? "no email"}</div></div>
-                    <button className={btn.primary} onClick={() => onPick(c)}>Quote</button>
+                    <button className={btn.primary} onClick={() => onPick(c)}>{pickLabel}</button>
                   </div>
                 ))}
               </div>
@@ -1673,7 +1683,7 @@ function NewQuote({ res, onPick, onClose }: { res: ListRes; onPick: (c: Customer
                 <div className="sm:col-span-2 lg:col-span-3">{field("street", "Street address", { maxLength: 200 })}</div>
               </Section>
               <p className="text-[13px] text-muted sm:col-span-2 lg:col-span-3">GST treatment: <b className="font-semibold text-ink-2">{GST_LABEL[treatment]}</b> · Tax: Taxable · Display name: <b className="font-semibold text-ink-2">{n.displayName.trim() || displayDefault || "—"}</b></p>
-              <p className="text-[13px] text-muted sm:col-span-2 lg:col-span-3">The customer is created in Zoho Books with this contact as primary, then the quotation opens.{res.connected && !res.connected.newCustomers && <b className="text-medium"> Zoho Books needs one more permission for this — Admin: Reconnect on this page first.</b>}</p>
+              <p className="text-[13px] text-muted sm:col-span-2 lg:col-span-3">The customer is created in Zoho Books with this contact as primary{onCreate ? "." : ", then the quotation opens."}{res.connected && !res.connected.newCustomers && <b className="text-medium"> Zoho Books needs one more permission for this — Admin: Reconnect on this page first.</b>}</p>
             </div>
           )}
         </div>
@@ -1681,7 +1691,7 @@ function NewQuote({ res, onPick, onClose }: { res: ListRes; onPick: (c: Customer
           <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-6 py-4">
             {state.error && <span className="mr-auto text-[14px] font-medium text-high">{state.error}</span>}
             <button className={btn.ghost} onClick={onClose}>Cancel</button>
-            <button className={btn.primary} onClick={create} disabled={!ready || state.busy || !res.live} title={res.live ? undefined : "Only the live site creates customers in Zoho"}>{state.busy ? "Creating…" : "Create in Zoho and quote"}</button>
+            <button className={btn.primary} onClick={create} disabled={!ready || state.busy || !res.live} title={res.live ? undefined : "Only the live site creates customers in Zoho"}>{state.busy ? "Creating…" : createLabel}</button>
           </div>
         )}
       </div>

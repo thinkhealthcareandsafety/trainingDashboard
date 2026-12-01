@@ -11,6 +11,7 @@ import { type ZItem, brochureIdOf, estimatePdf, itemGst, itemImage, itemSets, zo
 import { GSTIN_RE, fromGstin } from "@/lib/gstin";
 import { CUSTOMER_FIELDS, EMAIL_MAX_BYTES, INDIA_STATES, type NewCustomer, QUOTE_FIELDS, QUOTE_SCOPES, type QuoteDetails, type QuoteLine, addContactPerson, upsertCoordinator, brochurePdf, connectQuotes, editItem, uploadBrochure, uploadPicture, createCustomer, createQuote, emailQuote, quotesInfo, updateQuote } from "@/lib/quotations";
 import type { ZohoLead } from "@/lib/types";
+import { makeCustomer } from "@/lib/newCustomer";
 import { findDraft, saveDraft } from "@/lib/zohoMail";
 import { type QuoteEmailInput, ZIA_MAILBOX, isTeamEmail, mergeCc, ziaBrief, ziaPrompt } from "@/lib/quoteEmails";
 import { BROCHURE_MAX_BYTES, PICTURE_MAX_BYTES, cleanItemFields, isPicture, itemFieldsOf, itemPictures, itemProblem, type ItemFields } from "@/lib/itemEdit";
@@ -795,39 +796,8 @@ async function sendTotalSupply(form: FormData, me: { id: string; name: string })
 
 /** "New quotation" → a new customer in Zoho Books (checked here; one already in Zoho by that name is refused). */
 async function newCustomer(n: Partial<NewCustomer>): Promise<Response> {
-  const s = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
-  const kind = n.kind === "individual" ? "individual" : "business";
-  const firstName = s(n.firstName, 100), lastName = s(n.lastName, 100), email = s(n.email, 200).toLowerCase(), gstin = s(n.gstin, 15).toUpperCase();
-  // A person's display name is their own unless one is typed; a business's is its company name (Zoho: Display Name*).
-  const company = s(n.company, 200), displayName = s(n.displayName, 200) || (kind === "individual" ? `${firstName} ${lastName}`.trim() : company);
-  // With a GSTIN its first two digits are the state (and decide the GST), whatever was picked.
-  const state = INDIA_STATES.find(([code]) => code === (gstin ? fromGstin(gstin).state : n.state));
-  // Zoho's mandatory Type (default New Customer) and Sector, and the Last Name its CRM sync needs (#151).
-  const type = (CUSTOMER_FIELDS.type.options as readonly string[]).includes(n.type ?? "") ? n.type! : "New Customer";
-  const sector = (CUSTOMER_FIELDS.sector.options as readonly string[]).find((x) => x === n.sector);
-  const salutation = ["Mr.", "Mrs.", "Ms.", "Miss", "Dr."].includes(n.salutation ?? "") ? n.salutation : undefined;
-  if (kind === "business" && company.length < 2) return Response.json({ error: "Type the company's name" }, { status: 400 });
-  if (!firstName) return Response.json({ error: "Type the contact person's name" }, { status: 400 });
-  if (!lastName) return Response.json({ error: "Type the contact's last name (Zoho needs it to sync with CRM)" }, { status: 400 });
-  if (displayName.length < 2) return Response.json({ error: "Type the display name" }, { status: 400 });
-  if (!sector) return Response.json({ error: "Pick the sector" }, { status: 400 });
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return Response.json({ error: "That email doesn't look right" }, { status: 400 });
-  if (gstin && !GSTIN_RE.test(gstin)) return Response.json({ error: "That GSTIN doesn't look right (15 characters)" }, { status: 400 });
-  if (!state) return Response.json({ error: gstin ? "That GSTIN's state code (its first two digits) isn't a state" : "Pick the state (it decides the GST)" }, { status: 400 });
-  const zip = s(n.zip, 6);
-  if (zip && !/^\d{6}$/.test(zip)) return Response.json({ error: "The PIN code has 6 digits" }, { status: 400 });
-  try {
-    const { docs } = await readAll<ZohoLead>("zohoCustomers");
-    const same = docs.find((c) => nameKey(c.name) === nameKey(displayName));
-    if (same) return Response.json({ error: `${same.name} is already in Zoho Books — pick it from the list`, existing: same.contactId }, { status: 409 });
-    const made = await createCustomer({
-      kind, company, displayName, salutation, firstName, lastName, email, phone: s(n.phone, 30), workPhone: s(n.workPhone, 30),
-      state: state[0], stateName: state[1], street: s(n.street, 200), city: s(n.city, 100), zip, gstin: gstin || undefined, type, sector,
-    });
-    return Response.json({ ok: true, customer: made });
-  } catch (e) {
-    return Response.json({ error: e instanceof Error ? e.message : "Couldn't create the customer" }, { status: 502 });
-  }
+  const r = await makeCustomer(n);
+  return r.ok ? Response.json(r) : Response.json({ error: r.error, ...(r.existing ? { existing: r.existing } : {}) }, { status: r.status });
 }
 
 /** The popup's quote fields, checked: Zoho's options only, the two mandatory ones present, sane amounts. Error text or the details. */

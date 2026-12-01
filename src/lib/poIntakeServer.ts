@@ -565,13 +565,37 @@ export async function suggestions(text: string): Promise<{ itemId: string; score
   return candidates({ item: text, make: "" }, items.filter((i) => i.active !== false), mem, 6);
 }
 
-export async function customerSearch(q: string): Promise<{ id: string; name: string }[]> {
+/**
+ * Customers by name or email: our copy of Zoho's, then Zoho Books itself (owner, 1 Dec: "when I type I want my Zoho
+ * Books connected to come in action"), so one added there minutes ago shows too.
+ */
+export async function customerSearch(q: string): Promise<{ id: string; name: string; email?: string }[]> {
   const t = q.trim().toLowerCase();
   if (t.length < 2) return [];
   const all = await customersLite();
   const starts = all.filter((c) => c.name.toLowerCase().startsWith(t));
-  const has = all.filter((c) => !c.name.toLowerCase().startsWith(t) && c.name.toLowerCase().includes(t));
-  return [...starts, ...has].slice(0, 20).map(({ id, name }) => ({ id, name }));
+  const has = all.filter((c) => !c.name.toLowerCase().startsWith(t) && (c.name.toLowerCase().includes(t) || (t.length >= 3 && c.email?.toLowerCase().includes(t))));
+  const out = [...starts, ...has].slice(0, 20).map(({ id, name, email }) => ({ id, name, ...(email ? { email } : {}) }));
+  if (t.length >= 3) {
+    const { booksApi } = await import("./quotations");
+    type Zc = { contact_id?: string; contact_name?: string; email?: string; status?: string };
+    const live = (((await booksApi("GET", `/contacts?contact_type=customer&search_text=${encodeURIComponent(q.trim())}&per_page=10`).catch(() => ({}))) as { contacts?: Zc[] }).contacts ?? [])
+      .filter((c) => c.contact_id && c.contact_name && c.status !== "inactive");
+    const seen = new Set(out.map((c) => c.id));
+    for (const c of live) if (!seen.has(String(c.contact_id))) out.push({ id: String(c.contact_id), name: String(c.contact_name), ...(c.email ? { email: c.email } : {}) });
+  }
+  return out.slice(0, 25);
+}
+
+/** A new customer in Zoho Books (the same form and checks as Quotations'), made this PO's customer. */
+export async function newCustomerFor(id: string, n: Record<string, unknown>): Promise<{ id: string; name: string }> {
+  const d = await one(id);
+  if (d.quote || d.pi) throw new Error("A quotation or PI is already made for this PO, so its customer stays.");
+  const { makeCustomer } = await import("./newCustomer");
+  const r = await makeCustomer(n);
+  if (!r.ok) throw new Error(r.error);
+  await (await pos()).updateOne({ _id: id }, { $set: { customerId: r.customer.id, customerName: r.customer.name, customerHow: "picked" } });
+  return r.customer;
 }
 
 async function one(id: string): Promise<PoDoc> {
@@ -612,7 +636,13 @@ const cleanNum = (v: unknown, max: number): number | null => {
 };
 
 export async function setCustomer(id: string, customerId: string): Promise<void> {
-  const c = (await customersLite()).find((x) => x.id === customerId);
+  let c: { id: string; name: string } | undefined = (await customersLite()).find((x) => x.id === customerId);
+  // Found in Zoho Books itself (not in our copy yet).
+  if (!c) {
+    const { booksApi } = await import("./quotations");
+    const z = ((await booksApi("GET", `/contacts/${customerId}`).catch(() => ({}))) as { contact?: { contact_id?: string; contact_name?: string } }).contact;
+    if (z?.contact_name) c = { id: customerId, name: z.contact_name };
+  }
   if (!c) throw new Error("That customer isn't in Zoho Books.");
   const d = await one(id);
   if (d.quote || d.pi) throw new Error("A quotation or PI is already made for this PO, so its customer stays.");

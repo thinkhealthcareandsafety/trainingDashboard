@@ -7,6 +7,7 @@ import { PO_STEPS, stockState } from "@/lib/poIntake";
 import { zohoUrl } from "@/lib/zohoLinks";
 import { useSession } from "@/lib/session";
 import { isAdmin } from "@/lib/roles";
+import { type CustomerFormRes, NewQuote } from "@/components/Quotations";
 
 /*
  * Logistics Follow-ups: the parts the views share (OrdersView, OrderPane, WaitingForPo). The item table, quote / PI panel,
@@ -211,15 +212,29 @@ export function ShipTo({ po }: { po: PoView }) {
 
 /* ---------------- Customer ---------------- */
 
-export function CustomerRow({ po, canMake, onPick }: { po: PoView; canMake: boolean; onPick: (id: string) => Promise<unknown> }) {
+/**
+ * The PO's customer: typing finds them in our copy of Zoho and in Zoho Books itself; not there → "+ New customer" opens
+ * Quotations' new-customer form (owner, 1 Dec), made in Zoho and put on this PO.
+ */
+export function CustomerRow({ po, canMake, onPick, onNew }: { po: PoView; canMake: boolean; onPick: (id: string) => Promise<unknown>; onNew: (n: Record<string, unknown>) => Promise<{ ok?: boolean; error?: string; customer?: { id: string; name: string } }> }) {
   const [editing, setEditing] = useState(false);
   const [q, setQ] = useState("");
-  const [hits, setHits] = useState<{ id: string; name: string }[]>([]);
+  const [hits, setHits] = useState<{ id: string; name: string; email?: string }[]>([]);
+  const [looking, setLooking] = useState(false);
+  const [form, setForm] = useState<CustomerFormRes | null>(null);
+  const [making, setMaking] = useState(false);
+  const made = useRef("");
   useEffect(() => {
-    if (q.trim().length < 2) { setHits([]); return; }
-    const t = setTimeout(() => void fetch(`${API}?customers=${encodeURIComponent(q)}`).then((r) => r.json()).then((j: { customers?: { id: string; name: string }[] }) => setHits(j.customers ?? [])).catch(() => {}), 200);
-    return () => clearTimeout(t);
+    if (q.trim().length < 2) { setHits([]); setLooking(false); return; }
+    let live = true;
+    setLooking(true);
+    const t = setTimeout(() => void fetch(`${API}?customers=${encodeURIComponent(q)}`).then((r) => r.json()).then((j: { customers?: { id: string; name: string; email?: string }[] }) => { if (live) setHits(j.customers ?? []); }).catch(() => {}).finally(() => { if (live) setLooking(false); }), 350);
+    return () => { live = false; clearTimeout(t); };
   }, [q]);
+  const openNew = async () => {
+    setMaking(true);
+    if (!form) setForm(await fetch(`${API}?customerForm=1`).then((r) => r.json() as Promise<CustomerFormRes>).catch(() => null));
+  };
   const locked = Boolean(po.quote || po.pi);
   const how = po.customerHow === "email" ? "from the sender's email" : po.customerHow === "domain" ? "from the sender's company email" : po.customerHow === "name" ? "from the name on the PO — check it" : po.customerHow === "picked" ? (po.source.kind === "zoho" ? "" : "picked") : "";
   return (
@@ -231,13 +246,23 @@ export function CustomerRow({ po, canMake, onPick }: { po: PoView; canMake: bool
       </> : (
         <div className="relative w-full max-w-md">
           <input autoFocus className={`${field} w-full`} placeholder="Type the customer's name" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setEditing(false); }} />
-          {hits.length > 0 && (
-            <ul className="absolute z-20 mt-1 max-h-64 w-full overflow-y-auto rounded-xl bg-surface py-1 shadow-pop">
-              {hits.map((h) => <li key={h.id}><button type="button" onClick={async () => { setEditing(false); setQ(""); await onPick(h.id); }} className="block w-full px-3 py-2 text-left text-[13.5px] text-ink hover:bg-surface-2">{h.name}</button></li>)}
+          {q.trim().length >= 2 && (
+            <ul className="absolute z-20 mt-1 max-h-72 w-full overflow-y-auto rounded-xl bg-surface py-1 shadow-pop">
+              {hits.map((h) => <li key={h.id}><button type="button" onClick={async () => { setEditing(false); setQ(""); await onPick(h.id); }} className="block w-full px-3 py-2 text-left text-[13.5px] text-ink hover:bg-surface-2">{h.name}{h.email && <span className="block truncate text-[12px] text-muted">{h.email}</span>}</button></li>)}
+              {looking && <li className="px-3 py-2 text-[12.5px] text-muted"><Busy text="Looking in Zoho Books…" /></li>}
+              {!looking && !hits.length && <li className="px-3 py-2 text-[12.5px] text-muted">Not in Zoho Books.</li>}
+              <li className="border-t border-line/70"><button type="button" onClick={() => void openNew()} className="block w-full px-3 py-2 text-left text-[13.5px] font-semibold text-brand hover:bg-surface-2">+ New customer{q.trim() ? ` "${q.trim().slice(0, 40)}"` : ""}</button></li>
             </ul>
           )}
           <button type="button" onClick={() => setEditing(false)} className="mt-1 text-[12.5px] text-muted hover:text-ink">Cancel</button>
         </div>
+      )}
+      {making && form && (
+        <NewQuote res={form} startTab="new" startName={q.trim()} kicker="This PO's customer" heading="Who sent this PO?" pickLabel="Use" createLabel="Create in Zoho"
+          // A new one is already this PO's customer (made and put on it in one go): only the form closes.
+          onPick={async (c) => { setMaking(false); setEditing(false); setQ(""); if (c.id !== made.current) await onPick(c.id); }}
+          onCreate={async (n) => { const j = await onNew(n); made.current = j.customer?.id ?? ""; return j; }}
+          onClose={() => setMaking(false)} />
       )}
     </div>
   );

@@ -74,7 +74,7 @@ export function OrderPane({ po, canMake, needItems, items, onChange, sureshipUrl
       {/* Who and which PO */}
       <div className="space-y-1.5">
         <div className="flex items-start gap-2">
-          <div className="min-w-0 flex-1"><CustomerRow po={po} canMake={canMake} onPick={(customerId) => act("customer", { action: "customer", customerId })} /></div>
+          <div className="min-w-0 flex-1"><CustomerRow po={po} canMake={canMake} onPick={(customerId) => act("customer", { action: "customer", customerId })} onNew={async (customer) => { const j = await post({ id: po._id, action: "newCustomer", customer }); if (!j.error) await onChange(); return j as { ok?: boolean; error?: string; customer?: { id: string; name: string } }; }} /></div>
           {canMake && (
             <div className="relative shrink-0">
               <button type="button" onClick={() => setMenu(!menu)} aria-expanded={menu} aria-label="More" className="press grid size-8 place-items-center rounded-full text-muted hover:bg-surface-2 hover:text-ink">⋯</button>
