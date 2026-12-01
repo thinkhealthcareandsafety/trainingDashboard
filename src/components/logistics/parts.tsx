@@ -296,7 +296,7 @@ function SsPicker({ l, onPick, onClose }: { l: PoLineView; onPick: (ssId: string
   useEffect(() => { void ssItems().then(setAll); }, []);
   const t = q.trim().toLowerCase();
   const list = t.length >= 2
-    ? (all ?? []).filter((i) => t.split(/s+/).every((w) => `${i.name} ${i.cat}`.toLowerCase().includes(w))).slice(0, 30)
+    ? (all ?? []).filter((i) => t.split(/\s+/).every((w) => `${i.name} ${i.cat}`.toLowerCase().includes(w))).slice(0, 30)
     : l.ssTop ?? (all && l.ss ? all.filter((i) => i.id === l.ss!.id) : []);
   return (
     <div className="rounded-xl bg-surface-2/60 p-3">

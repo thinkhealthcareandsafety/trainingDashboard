@@ -1128,8 +1128,10 @@ function ItemsSection({ viewOnly, clear, live: listLive, canQuote, onQuote }: { 
   const visible = useMemo(() => (items ?? []).filter((i) => everything || (i.active !== false && onItemsPage(i))), [items, everything]);
   const groups = useMemo(() => [...new Set(visible.map(groupOf))].sort((a, b) => a.localeCompare(b)), [visible]);
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = visible.filter((i) => (!group || groupOf(i) === group) && words.every((w) => i.name.toLowerCase().includes(w))
-    && (!brochure || (brochure === "added" ? Boolean(i.brochure) : i.brochure === "")))
+  // The brochure choices carry their counts, with the category / search / usual-everything already applied (owner, 1 Dec).
+  const base = visible.filter((i) => (!group || groupOf(i) === group) && words.every((w) => i.name.toLowerCase().includes(w)));
+  const counts = { all: base.length, added: base.filter((i) => Boolean(i.brochure)).length, missing: base.filter((i) => i.brochure === "").length };
+  const shown = base.filter((i) => !brochure || (brochure === "added" ? Boolean(i.brochure) : i.brochure === ""))
     .sort((a, b) => (b.demand ?? 0) - (a.demand ?? 0) || a.name.localeCompare(b.name));
   const toggle = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
   const addedBrochure = (id: string, brochure: string) => {
@@ -1165,9 +1167,9 @@ function ItemsSection({ viewOnly, clear, live: listLive, canQuote, onQuote }: { 
           {groups.map((g) => <option key={g} value={g}>{g}</option>)}
         </select>
         <select className={`select-chevron ${inputCls} !h-10 !w-auto text-[14px]`} value={brochure} onChange={(e) => setBrochure(e.target.value as typeof brochure)} aria-label="Brochure">
-          <option value="">All brochures</option>
-          <option value="missing">Brochure missing</option>
-          <option value="added">Brochure added</option>
+          <option value="">All brochures{items ? ` · ${counts.all}` : ""}</option>
+          <option value="missing">Brochure missing{items ? ` · ${counts.missing}` : ""}</option>
+          <option value="added">Brochure added{items ? ` · ${counts.added}` : ""}</option>
         </select>
         <select className={`select-chevron ${inputCls} !h-10 !w-auto text-[14px]`} value={everything ? "all" : "usual"} onChange={(e) => { setEverything(e.target.value === "all"); setGroup(""); }} aria-label="Which items" title="Everything: services, office supplies, Elan Vital and inactive items too">
           <option value="usual">Usual items</option>
@@ -1228,8 +1230,36 @@ function EditField({ name, wide, children }: { name: string; wide?: boolean; chi
 /** Added / Missing, from Books' Product Brochure field; nothing yet while the copy predates it (the hourly item read fills it). */
 function BrochureState({ item, live, onAdded }: { item: Item; live: boolean; onAdded: (brochure: string) => void }) {
   if (item.brochure == null) return <span className="text-muted">—</span>;
-  if (item.brochure) return <span className="font-medium text-low" title={item.brochure}>✓ Added</span>;
+  if (item.brochure) return <BrochurePreview item={item}>{(open) => <button type="button" className="font-medium text-low hover:underline" title={`${item.brochure} · click to see it`} onClick={(e) => { e.stopPropagation(); open(); }}>✓ Added</button>}</BrochurePreview>;
   return <span className="text-medium">Missing · <AddBrochure item={item} live={live} onAdded={onAdded} /></span>;
+}
+
+/** The item's brochure, big on the page (read from Zoho Books); Esc or outside closes it, leaving the item open. */
+function BrochurePreview({ item, children }: { item: Item; children: (open: () => void) => React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopImmediatePropagation(); setOpen(false); } };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open]);
+  const src = `/api/quotations?brochureOf=${item.id}&b=${encodeURIComponent(item.brochure ?? "")}`;
+  return <>
+    {children(() => setOpen(true))}
+    {open && createPortal(
+      <div className="fade-in fixed inset-0 z-[90] grid place-items-center bg-black/40 p-3" onMouseDown={(e) => { e.stopPropagation(); setOpen(false); }} onClick={(e) => e.stopPropagation()}>
+        <div role="dialog" aria-label={`Brochure: ${item.brochure}`} className="modal-in flex h-[92vh] w-full max-w-5xl flex-col rounded-2xl bg-surface shadow-pop" onMouseDown={(e) => e.stopPropagation()}>
+          <div className="flex items-center justify-between gap-3 px-5 py-3">
+            <p className="min-w-0 truncate text-[15px] font-semibold text-ink">{item.brochure}</p>
+            <div className="flex shrink-0 gap-2">
+              <a className={btn.quiet} href={src} target="_blank" rel="noreferrer">Open in a tab</a>
+              <button className={btn.quiet} onClick={() => setOpen(false)} aria-label="Close">✕</button>
+            </div>
+          </div>
+          <iframe title={item.brochure ?? "Brochure"} src={src} className="min-h-0 flex-1 rounded-b-2xl border-t border-line bg-white" />
+        </div>
+      </div>, document.body)}
+  </>;
 }
 
 /** Picks a PDF and puts it on the item in Zoho Books (the Product Brochure field). From the computer up to 4 MB (Vercel's limit); from WorkDrive, larger. */
@@ -1476,7 +1506,10 @@ function ItemDetails({ item, live, onBrochure, onPicture, ticked, onTick, onClos
             <dl className="space-y-1.5 text-[14.5px]">
               {rows.map(([k, v]) => <div key={k} className="flex justify-between gap-3"><dt className="text-muted">{k}</dt><dd className="num text-right text-ink">{v}</dd></div>)}
             </dl>
-            <div className="mt-1 text-right text-[14px]"><AddBrochure item={item} live={live} label={item.brochure ? "Replace PDF" : "Add PDF"} onAdded={onBrochure} /></div>
+            <div className="mt-1 flex justify-end gap-4 text-[14px]">
+              {item.brochure && <BrochurePreview item={item}>{(open) => <button type="button" className="font-semibold text-brand hover:underline" onClick={open}>Preview</button>}</BrochurePreview>}
+              <AddBrochure item={item} live={live} label={item.brochure ? "Replace PDF" : "Add PDF"} onAdded={onBrochure} />
+            </div>
             {/* Four lines at first (owner, 4 Nov: the description was "taking all the space"); blank lines closed up here only. */}
             <p className={`mt-4 whitespace-pre-line border-t border-line pt-3 text-[14.5px] leading-relaxed text-ink-2 ${longDescription && !allDescription ? "line-clamp-4" : ""}`}>{description === null ? "Getting the description…" : description.replace(/\n\s*\n+/g, "\n") || "No description in Zoho."}</p>
             {longDescription && <button type="button" className="mt-1 text-[14px] font-semibold text-brand hover:underline" onClick={() => setAllDescription((v) => !v)}>{allDescription ? "Show less" : "Show all"}</button>}

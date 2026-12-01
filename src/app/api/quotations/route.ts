@@ -220,7 +220,7 @@ export async function GET(request: Request) {
   // Every member can use the Items page (owner, 5 Nov): the list, one item, its pictures, and WorkDrive's folder for Add PDF. Customers, quotations and everything else stay with the people who quote.
   // View only (Arti, Vaibhavi — owner, 19 Nov): the customer list, one quotation and its PDF; nothing that starts or sends one.
   const looking = canSee(me, "quotations") && !["customer", "email", "zia", "ts", "tsPdf"].some((k) => q.has(k));
-  if (!canQuote(me) && !looking && !q.has("items") && !q.has("item") && !q.has("image") && !q.has("wd")) return Response.json({ error: "Only Admin, Ashish, Shikha, Sumit, Nikita, Anuj and Pranjal send quotations" }, { status: 403 });
+  if (!canQuote(me) && !looking && !q.has("items") && !q.has("item") && !q.has("image") && !q.has("wd") && !q.has("brochureOf")) return Response.json({ error: "Only Admin, Ashish, Shikha, Sumit, Nikita, Anuj and Pranjal send quotations" }, { status: 403 });
   try {
     if (q.get("items")) {
       // The stock tables are read once per Analytics refresh and already hold Quote Items, so "demand" costs no extra reads.
@@ -237,6 +237,24 @@ export async function GET(request: Request) {
         category: i.category ?? null, image: i.image ?? null, demand: demand.get(i.id) ?? 0, brochure: i.brochure ?? null,
       }));
       return Response.json({ items, live: process.env.VERCEL_ENV === "production" });
+    }
+
+    // An item's brochure to look at (owner, 1 Dec: "a preview for the brochure that is already attached"), read from Books
+    // when asked; the browser keeps it an hour.
+    const brochureOf = q.get("brochureOf");
+    if (brochureOf) {
+      if (!/^\d+$/.test(brochureOf)) return new Response(null, { status: 400 });
+      const kept = ((await (await db()).collection<{ _id: string; items?: ZItem[] }>("kv").findOne({ _id: "zoho_items" }))?.items ?? []).find((i) => i.id === brochureOf);
+      let docId = kept?.brochureId, name = kept?.brochure || "Brochure";
+      if (!docId) {
+        const { booksApi } = await import("@/lib/quotations");
+        const live = (await booksApi("GET", `/items/${brochureOf}`)).item as Record<string, unknown> | undefined;
+        docId = live ? brochureIdOf(live) : undefined;
+      }
+      if (!docId) return Response.json({ error: "This item has no brochure in Zoho Books" }, { status: 404 });
+      const f = await brochurePdf(docId, name);
+      name = f.name;
+      return new Response(f, { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${name.replace(/[^\w.\- ]+/g, "_")}"`, "Cache-Control": "private, max-age=3600" } });
     }
 
     // An item's picture (the catalogue): kept in memory here and a week in the browser — one Zoho call per picture.

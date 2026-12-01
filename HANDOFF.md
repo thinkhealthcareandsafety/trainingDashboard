@@ -13,6 +13,7 @@ open on the owner's PC only for a non-code job (putting Windows on an office min
 **Where things stand (all pushed, last `af148b6`):**
 - Live: work.thinkhealth.in (Vercel project **training-dashboard**). After a push, tell the owner to **Ctrl+Shift+R**.
 - Repo still PUBLIC on GitHub — remind the owner to make it private.
+- Vercel CPU reading 1 Dec ~10:20 IST: **40 m 41 s / 4 h** (new account since 27 Nov). Compare next day: the difference = one working day after the cuts (target ≤ ~8 min; > 10 → look at sync, Overview, order list).
 - Vercel CPU was cut on 30 Nov (see Session 40 notes); owner to re-check the usage chart around 2–3 Dec (target
   ≤ ~8 min per working day).
 
