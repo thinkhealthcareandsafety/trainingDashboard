@@ -93,6 +93,20 @@ export function samePerson(a: Finance, b: Finance): boolean {
   return Boolean(a.phone && b.phone && d(a.phone) === d(b.phone));
 }
 
+/**
+ * `f` is already the customer's current finance person, unchanged, and already a contact in Zoho: nothing to send to Zoho
+ * (every PI save records the finance person; only a new or changed one costs a Zoho call).
+ */
+export function sameAsCurrent(list: FinanceUse[], f: Finance): boolean {
+  const c = list[0];
+  return Boolean(c?.contactPersonId) && c.name === f.name && c.phone === f.phone && c.email.toLowerCase() === f.email.toLowerCase();
+}
+/** Zoho can only find a contact again by email or number: a name alone stays on our side (else every save adds another). */
+export const zohoCanKeep = (f: Finance) => Boolean(f.email.trim() || f.phone.trim());
+
+/** What making a PI answers when no finance person is known: the box shows `known` and the customer's Zoho contacts. */
+export type NeedFinance = { needFinance: true; customer: string; known: Finance | null; contacts: { name: string; phone: string; email: string; designation: string }[]; error?: string };
+
 /** `f` becomes the customer's current finance person: first in the list; the same person moves up, never twice; 10 kept. */
 export function useFinance(list: FinanceUse[], f: Finance, by: string, at: string, contactPersonId?: string): FinanceUse[] {
   const had = list.find((x) => samePerson(x, f));

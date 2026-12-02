@@ -176,12 +176,13 @@ async function handlePOST(request: Request) {
       if (t?.rejected) return Response.json({ error: "The coordinator rejected this quotation. Reopen it first." }, { status: 409 });
       if (!t?.proposal) return Response.json({ error: "The coordinator hasn't accepted with a date yet" }, { status: 400 });
       if (t.confirmed) return Response.json({ error: `Already accepted: ${t.confirmed.number}` }, { status: 409 });
-      // Zoho converts only an Accepted quote: marked when the coordinator accepted; again here in case that didn't go through.
-      if (q.status !== "accepted") await setQuoteStatus(id, "accepted").catch((e) => console.error("[training-management] couldn't mark the quote Accepted:", e));
-      // The finance person (owner, 2 Dec: required on PIs): the customer's last one, else the box asks (409 needFinance).
+      // The finance person (owner, 2 Dec: required on PIs): the customer's last one, else the box asks (409 needFinance),
+      // before anything is changed in Zoho.
       const { financeForNewPi, recordFinance } = await import("@/lib/accounts");
       const fin = await financeForNewPi(q.customerId, q.customer, b.finance);
       if ("needFinance" in fin) return Response.json(fin, { status: 409 });
+      // Zoho converts only an Accepted quote: marked when the coordinator accepted; again here in case that didn't go through.
+      if (q.status !== "accepted") await setQuoteStatus(id, "accepted").catch((e) => console.error("[training-management] couldn't mark the quote Accepted:", e));
       const draft = await convertToPerforma(id, t.proposal, await trainingSet(), indiaToday(), await salespersonFor(me), fin.finance);
       await recordFinance(q.customerId, fin.finance, me.name).catch(() => {});
       await markConfirmed(id, { at: new Date().toISOString(), by: me.name, salesorderId: draft.salesorderId, number: draft.number });
@@ -224,7 +225,7 @@ async function handlePOST(request: Request) {
       const now = await readPerforma(t.confirmed.salesorderId, items);
       if (now.status === "draft") {
         const base = b.edit && typeof b.edit === "object" ? (b.edit as { fields?: Record<string, unknown> }) : editOf(now);
-        const r = await savePerforma(t.confirmed.salesorderId, { ...base, fields: { ...(base.fields ?? {}), trainer: zohoTrainer(trainers) } }, items);
+        const r = await savePerforma(t.confirmed.salesorderId, { ...base, fields: { ...(base.fields ?? {}), trainer: zohoTrainer(trainers) } }, items, me.name);
         if ("error" in r) return Response.json({ error: r.error }, { status: 400 });
       }
       const draft = await confirmPerformaInZoho(t.confirmed.salesorderId, items);

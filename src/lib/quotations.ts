@@ -287,7 +287,7 @@ export async function upsertContactPerson(p: { contactId: string; firstName: str
 
 /** The training coordinator (docs/TRAINING_MANAGER_PLAN.md step 2): a contact person with the designation "Training Coordinator". */
 export async function upsertCoordinator(p: { contactId: string } & Coordinator): Promise<{ id: string; existed: boolean }> {
-  return upsertContactPerson({ ...p, email: p.email }, COORDINATOR_DESIGNATION);
+  return upsertContactPerson(p, COORDINATOR_DESIGNATION);
 }
 
 /** The customer's contact persons (name, mobile, email): the choices when a PI needs a finance person. */

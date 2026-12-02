@@ -2,7 +2,8 @@ import "server-only";
 import { db } from "./db";
 import type { ZItem } from "./zoho";
 import type { ShipLite } from "./poIntake";
-import { type AccCustomer, type AccInvoice, type Finance, type FinanceUse, type Marks, type Note, cleanFinance, cleanMarks, cleanNote, financeList, groupByCustomer, isOverdue, piFinance, useFinance } from "./accountsRules";
+import { type AccCustomer, type AccInvoice, type Finance, type FinanceUse, type Marks, type Note, type NeedFinance, cleanFinance, cleanMarks, cleanNote, financeList, groupByCustomer, isOverdue, piFinance, sameAsCurrent, useFinance, zohoCanKeep } from "./accountsRules";
+export type { NeedFinance } from "./accountsRules";
 import { piOf } from "./invoiceConverterRules";
 
 /*
@@ -125,11 +126,15 @@ export async function currentFinance(customerId: string): Promise<Finance | null
 /**
  * `f` was used for the customer (typed on Accounts, on a PI, or picked when a PI was made): it's saved in Zoho as a contact
  * person on the customer (designation Finance) and becomes the first of their finance people. Zoho refusing the contact
- * doesn't lose it here: the error comes back as `zohoError`.
+ * doesn't lose it here: the error comes back as `zohoError`. Zoho is only called for a new or changed person, and only
+ * when there's an email or number to find them by again (a name alone would add a new contact on every save).
  */
 export async function recordFinance(customerId: string, f: Finance, by: string): Promise<{ finance: Finance; zohoError?: string }> {
   let contactPersonId: string | undefined, zohoError: string | undefined;
-  if (/^\d+$/.test(customerId)) {
+  const col = await financeCol();
+  const had = financeList(await col.findOne({ _id: customerId }));
+  if (!zohoCanKeep(f)) zohoError = "add a number or email to save them in Zoho too";
+  else if (/^\d+$/.test(customerId) && !sameAsCurrent(had, f)) {
     try {
       const { upsertContactPerson } = await import("./quotations");
       const parts = f.name.trim().split(/\s+/).filter(Boolean);
@@ -139,13 +144,11 @@ export async function recordFinance(customerId: string, f: Finance, by: string):
       console.error(`[accounts] finance contact for ${customerId}: ${zohoError}`);
     }
   }
-  const col = await financeCol();
-  const list = useFinance(financeList(await col.findOne({ _id: customerId })), f, by, new Date().toISOString(), contactPersonId);
+  const list = useFinance(had, f, by, new Date().toISOString(), contactPersonId);
   await col.replaceOne({ _id: customerId }, { list }, { upsert: true });
   return { finance: f, ...(zohoError ? { zohoError } : {}) };
 }
 
-export type NeedFinance = { needFinance: true; customer: string; known: Finance | null; contacts: { name: string; phone: string; email: string; designation: string }[]; error?: string };
 /**
  * The finance person for a new PI (owner, 2 Dec: "fill silently, ask only if unknown"): the one sent with the request
  * (picked or typed in the box), else the customer's last one when it's complete. Otherwise what the box needs: what we

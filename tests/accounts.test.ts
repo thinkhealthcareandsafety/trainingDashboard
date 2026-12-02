@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { type AccInvoice, cleanFinance, cleanMarks, cleanNote, financeList, groupByCustomer, isOverdue, piFinance, samePerson, sortCustomers, useFinance } from "@/lib/accountsRules";
+import { type AccInvoice, cleanFinance, cleanMarks, cleanNote, financeList, groupByCustomer, isOverdue, piFinance, sameAsCurrent, samePerson, sortCustomers, useFinance, zohoCanKeep } from "@/lib/accountsRules";
 
 // Made-up data only (the repo is public).
 const inv = (customerId: string, number: string, date: string, total: number, balance: number): AccInvoice & { customerId: string; customerName: string } => ({
@@ -77,4 +77,14 @@ test("a PI's finance person needs all three: name, number, email", () => {
   assert.match((piFinance({ name: "A", phone: "", email: "a@example.com" }) as { error: string }).error, /number/);
   assert.match((piFinance({ name: "A", phone: "9000000000", email: "" }) as { error: string }).error, /email/);
   assert.match((piFinance(null) as { error: string }).error, /name, number and email/);
+});
+
+test("Zoho is only called for a new or changed finance person, and never for a name alone", () => {
+  const cur = [{ name: "Test Person", phone: "9000000000", email: "t@example.com", at: "x", by: "y", contactPersonId: "cp1" }];
+  assert.ok(sameAsCurrent(cur, { name: "Test Person", phone: "9000000000", email: "T@example.com" }));
+  assert.ok(!sameAsCurrent(cur, { name: "Test Person", phone: "9111111111", email: "t@example.com" }));
+  assert.ok(!sameAsCurrent([{ ...cur[0], contactPersonId: undefined }], { name: "Test Person", phone: "9000000000", email: "t@example.com" }));
+  assert.ok(!sameAsCurrent([], { name: "A", phone: "", email: "" }));
+  assert.ok(zohoCanKeep({ name: "A", phone: "9000000000", email: "" }) && zohoCanKeep({ name: "A", phone: "", email: "a@example.com" }));
+  assert.ok(!zohoCanKeep({ name: "Name Only", phone: " ", email: "" }));
 });

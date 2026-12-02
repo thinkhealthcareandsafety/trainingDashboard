@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import type { Finance } from "@/lib/accountsRules";
+import type { Finance, NeedFinance } from "@/lib/accountsRules";
 import { Modal, btn, inputCls } from "./ui";
 
 /*
@@ -11,7 +11,6 @@ import { Modal, btn, inputCls } from "./ui";
  * customer's finance person and is added to the customer in Zoho.
  */
 
-export type NeedFinance = { needFinance: true; customer: string; known: Finance | null; contacts: { name: string; phone: string; email: string; designation: string }[]; error?: string };
 export const isNeedFinance = (j: unknown): j is NeedFinance => Boolean(j && typeof j === "object" && (j as { needFinance?: unknown }).needFinance === true);
 
 /** `ask(need)` opens the box and resolves with the finance person, or null when closed; render `box` somewhere. */
