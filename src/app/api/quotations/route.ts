@@ -847,14 +847,13 @@ async function sendTotalSupply(form: FormData, me: { id: string; name: string })
   const mails = (k: string) => str(k, 2000).split(/[,;\s]+/).map((x) => x.toLowerCase()).filter(Boolean);
   const id = str("tsEstimateId", 30), to = mails("to"), subject = str("subject", 300), body = str("body", 100_000);
   const cc = [...new Set(mails("cc"))].filter((m) => !to.includes(m));
-  const files = form.getAll("attachments").filter((f): f is File => f instanceof File && f.size > 0);
+  // Only Total Supply's own quotation PDF goes: no product PDFs or other attachments (owner, 2 Dec).
   const bad = [...to, ...cc].find((m) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(m));
   if (!/^\d+$/.test(id)) return Response.json({ error: "Unknown quotation" }, { status: 400 });
   if (!to.length) return Response.json({ error: "Add at least one email in To" }, { status: 400 });
   if (bad) return Response.json({ error: `${bad} doesn't look like an email` }, { status: 400 });
-  if (to.length + cc.length > 20 || files.length > 10) return Response.json({ error: "At most 20 emails and 10 attachments" }, { status: 400 });
+  if (to.length + cc.length > 20) return Response.json({ error: "At most 20 emails" }, { status: 400 });
   if (!subject) return Response.json({ error: "Type a subject" }, { status: 400 });
-  if (files.reduce((n, f) => n + f.size, 0) > EMAIL_MAX_BYTES) return Response.json({ error: "Attachments are over 4 MB together — leave some out" }, { status: 400 });
   if (!tsMailOn()) return Response.json({ error: "Total Supply's Gmail isn't connected yet" }, { status: 409 });
   try {
     const e = await readEstimate(id);
@@ -871,7 +870,6 @@ async function sendTotalSupply(form: FormData, me: { id: string; name: string })
       to, cc, subject: swap(subject), html: swap(body),
       attachments: [
         { filename: `${number}.pdf`, content: Buffer.from(await tsQuotePdf(quote, { bank: await tsBankDetails() })), contentType: "application/pdf" },
-        ...(await Promise.all(files.map(async (f) => ({ filename: f.name, content: Buffer.from(await f.arrayBuffer()), contentType: f.type || undefined })))),
       ],
     });
     await (await db()).collection<{ _id: string }>("totalSupplyQuotes").insertOne({

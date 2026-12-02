@@ -872,7 +872,7 @@ function EmailStep({ quote, live, customerId, onContact, known, compose, onBack,
   const coNeeded = hasTraining && !ts;
   // The server's own check, so the reason shown is the one it would give (owner, 11 Nov: Send stayed grey, nothing said why).
   const coCheck = coNeeded ? readCoordinator(co) : null;
-  const why = coCheck && "error" in coCheck ? coCheck.error : !live ? "Only the live site sends email" : ts && !ts.ready ? "Total Supply's Gmail isn't connected yet" : !to.length && !coNeeded ? "Pick who it goes to" : !subject.trim() ? "Type a subject" : size > max ? "Attachments are over 4 MB together" : "";
+  const why = coCheck && "error" in coCheck ? coCheck.error : !live ? "Only the live site sends email" : ts && !ts.ready ? "Total Supply's Gmail isn't connected yet" : !to.length && !coNeeded ? "Pick who it goes to" : !subject.trim() ? "Type a subject" : !ts && size > max ? "Attachments are over 4 MB together" : "";
   const send = async (e: React.MouseEvent<HTMLButtonElement>) => {
     const from = e.currentTarget;
     setBusy(true);
@@ -887,15 +887,15 @@ function EmailStep({ quote, live, customerId, onContact, known, compose, onBack,
     form.set("subject", subject);
     form.set("body", body.current?.innerHTML ?? "");
     if (draft?.fileName && !ts) form.set("fileName", draft.fileName);
-    // Brochures go on the main quote only, never on Total Supply's (owner, 9 Nov).
+    // Brochures and other attachments go on the main quote only; Total Supply's carries just its own PDF (owner, 9 Nov / 2 Dec).
     if (!ts) for (const b of draft?.brochures ?? []) if (!leaveOut.includes(b.id)) form.append("brochureDocs", b.id);
-    for (const f of files) form.append("attachments", f, f.name);
+    if (!ts) for (const f of files) form.append("attachments", f, f.name);
     const r = await fetch("/api/quotations", { method: "POST", body: form }).catch(() => null);
     const j = r ? ((await r.json().catch(() => ({}))) as { ok?: boolean; error?: string; number?: string }) : { error: "Couldn't reach the server" };
     setBusy(false);
     if (!j.ok) return setError(j.error ?? "Couldn't send the email");
     // Back to the main quote's email: it's still to send, or already went.
-    if (ts) { onTsSent(j.number ?? ts.number, to.join(", "), from); setTs(null); setCc(""); setFiles([]); fill(tpl, skip, null); return; }
+    if (ts) { onTsSent(j.number ?? ts.number, to.join(", "), from); setTs(null); setCc(""); fill(tpl, skip, null); return; }
     onSent(coNeeded ? co.email.trim().toLowerCase() : to.join(", "), from);
   };
   const label = "text-[12.5px] font-bold uppercase tracking-wide text-muted";
@@ -1030,15 +1030,15 @@ function EmailStep({ quote, live, customerId, onContact, known, compose, onBack,
                 </label>
               );
             })}
-            {files.map((f, i) => (
+            {!ts && files.map((f, i) => (
               <span key={`${f.name}-${i}`} className="flex items-center gap-1 rounded-full bg-surface-2 py-1 pl-3 pr-1 text-[14px] text-ink-2">
                 {f.name} <span className="text-muted">{kb(f.size)}</span>
                 <button className="grid h-6 w-6 place-items-center rounded-full text-muted hover:bg-surface hover:text-high" onClick={() => setFiles((x) => x.filter((_, j) => j !== i))} aria-label={`Remove ${f.name}`}>×</button>
               </span>
             ))}
-            <button className={`${btn.ghost} !h-8`} onClick={() => fileInput.current?.click()}>+ Add attachments</button>
+            {!ts && <button className={`${btn.ghost} !h-8`} onClick={() => fileInput.current?.click()}>+ Add attachments</button>}
             <input ref={fileInput} type="file" multiple hidden onChange={(e) => { const add = [...(e.target.files ?? [])]; setFiles((x) => [...x, ...add].slice(0, 10)); e.target.value = ""; }} />
-            {files.length > 0 && <span className={`text-[13px] ${size > max ? "font-semibold text-high" : "text-muted"}`}>{kb(size)} of 4 MB</span>}
+            {!ts && files.length > 0 && <span className={`text-[13px] ${size > max ? "font-semibold text-high" : "text-muted"}`}>{kb(size)} of 4 MB</span>}
           </div>
         </div>
       </div>
