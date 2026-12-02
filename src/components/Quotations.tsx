@@ -507,8 +507,9 @@ function QuotePopup({ customer, fresh = false, start, fromId, mode, live, onClos
   const c = detail?.customer;
   const gstLine = c && (c.tax === "none" ? "Outside India · no GST" : [c.gstin && `GSTIN ${c.gstin}`, c.state, c.tax === "intra" ? "CGST + SGST" : "IGST (outside Maharashtra)"].filter(Boolean).join(" · "));
   return (
-    <div className="fade-in fixed inset-0 z-[70] grid place-items-center bg-black/30 p-3" onMouseDown={busy ? undefined : leave}>
-      <div role="dialog" aria-label={`Quotation for ${customer.name}`} className="modal-in flex max-h-[96vh] w-full min-w-0 max-w-[88rem] flex-col rounded-2xl bg-surface shadow-pop" onMouseDown={(e) => e.stopPropagation()}>
+    // Bigger window, page behind blurred (owner, 2 Dec).
+    <div className="fade-in fixed inset-0 z-[70] grid place-items-center bg-black/40 p-3 backdrop-blur-sm" onMouseDown={busy ? undefined : leave}>
+      <div role="dialog" aria-label={`Quotation for ${customer.name}`} className={`modal-in flex max-h-[96vh] w-full min-w-0 max-w-[96rem] flex-col rounded-2xl bg-surface shadow-pop ${(!done || emailing) && detail && !detail.error ? "min-h-[min(82vh,48rem)]" : ""}`} onMouseDown={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3 px-6 pt-5">
           <div className="min-w-0">
             <p className="text-[13px] font-semibold uppercase tracking-wide text-muted">{draftId && !done ? `${revising && detail?.last?.status !== "draft" ? "Revising" : "Draft"} ${detail?.last?.number}` : "New quotation"}</p>
