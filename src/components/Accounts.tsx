@@ -64,7 +64,7 @@ export function Accounts() {
         : res.error ? <p className="py-10 text-center text-[14px] text-high">{res.error}</p>
         : !shown.length ? <p className="py-10 text-center text-[14px] text-muted">{q ? "Nothing matches." : "No overdue invoices."}</p>
         : shown.map((c) => <Customer key={c.id} c={c} onOpen={(i) => setOpen({ c: c.id, i: i.id })} onFinance={(f) => saveFinance(c, f)} />)}
-      {openC && openI && <Details c={openC} i={openI} error={error} onMark={(m) => mark(openC, openI, m)} onClose={() => setOpen(null)} />}
+      {openC && openI && <Details c={openC} i={openI} error={error} onMark={(m) => mark(openC, openI, m)} onFinance={(f) => saveFinance(openC, f)} onClose={() => setOpen(null)} />}
     </div>
   );
 }
@@ -132,40 +132,58 @@ function Chip({ i, onClick }: { i: AccInvoice; onClick: () => void }) {
   );
 }
 
-/** One invoice's details, in a window (owner, 2 Dec): billed, paid, remaining; delivered / completed; the two questions; EPD. */
-function Details({ c, i, error, onMark, onClose }: { c: AccCustomer; i: AccInvoice; error: string; onMark: (m: Marks) => void; onClose: () => void }) {
+/**
+ * One invoice's details, in a window (owner, 2 Dec): who and what first (customer, finance contact, invoice number and
+ * date, due date), then the money (billed, paid, remaining), then what's been done and the expected payment date, which
+ * shows the due date until one is picked.
+ */
+function Details({ c, i, error, onMark, onFinance, onClose }: { c: AccCustomer; i: AccInvoice; error: string; onMark: (m: Marks) => void; onFinance: (f: Finance) => Promise<string | null>; onClose: () => void }) {
   const late = lateBy(i.due);
   const done = i.kind === "service" ? "Completed" : "Delivered";
   const date = `${inputCls} !h-9 !w-44 text-[14px]`;
-  const ask = (k: "submitted" | "emailed", question: string) => (
-    <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-line px-3 py-2.5 text-[14px] text-ink">
-      <span>{question} <span className="text-muted">Check if yes.</span></span>
-      <input type="checkbox" className="size-4 accent-[var(--brand)]" checked={i[k]} onChange={(e) => onMark({ [k]: e.target.checked })} />
-    </label>
+  const row = (label: string, value: React.ReactNode) => (
+    <div className="grid grid-cols-[8.5rem_minmax(0,1fr)] items-start gap-3 py-2">
+      <dt className="text-[13px] text-muted">{label}</dt>
+      <dd className="min-w-0 text-[14px] text-ink">{value}</dd>
+    </div>
   );
   const money = (label: string, v: number, tone = "text-ink") => (
-    <div className="rounded-xl bg-surface-2 px-3 py-2"><p className="text-[12px] text-muted">{label}</p><p className={`num text-[15px] font-semibold ${tone}`}>{fmtINR(v)}</p></div>
+    <div className="min-w-0 rounded-xl bg-surface-2 px-3 py-2.5"><p className="truncate text-[12px] text-muted">{label}</p><p className={`num truncate text-[16px] font-semibold ${tone}`}>{fmtINR(v)}</p></div>
   );
+  const ask = (k: "submitted" | "emailed", question: string) => (
+    <label className="flex cursor-pointer items-center justify-between gap-3 py-2.5 text-[14px] text-ink">
+      <span>{question} <span className="text-muted">Check if yes.</span></span>
+      <input type="checkbox" className="size-4 shrink-0 accent-[var(--brand)]" checked={i[k]} onChange={(e) => onMark({ [k]: e.target.checked })} />
+    </label>
+  );
+  const section = "text-[12px] font-semibold uppercase tracking-wide text-muted";
   return (
-    <Modal open onClose={onClose} title={i.number}>
-      <p className="-mt-2 text-[13px] text-muted">{c.name} · {day(i.date)}{i.due ? <> · due {day(i.due)}{late ? <b className="font-semibold text-high"> · {late} days late</b> : null}</> : null}</p>
+    <Modal open onClose={onClose} title="Invoice details" wide>
+      <dl className="divide-y divide-line rounded-xl border border-line px-3">
+        {row("Customer name", <span className="font-semibold">{c.name}</span>)}
+        {row("Finance contact", <FinanceLine f={c.finance} onSave={onFinance} />)}
+        {row("Invoice number", <span className="num font-semibold">{i.number}</span>)}
+        {row("Invoice date", day(i.date))}
+        {row("Due date", <>{i.due ? day(i.due) : "—"}{late > 0 && <span className="ml-2 rounded-full bg-high-bg px-2 py-0.5 text-[12px] font-semibold text-high">{late} days late</span>}</>)}
+      </dl>
       <div className="mt-3 grid grid-cols-3 gap-2">
         {money("Billed", i.total)}
         {money("Payment done", Math.max(0, i.total - i.balance), "text-low")}
         {money("Remaining payment", i.balance, "text-high")}
       </div>
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line px-3 py-2.5 text-[14px] text-ink">
-        <label className="inline-flex cursor-pointer items-center gap-2"><input type="checkbox" className="size-4 accent-[var(--brand)]" checked={i.delivered} onChange={(e) => onMark({ delivered: e.target.checked })} />{done}</label>
-        <input type="date" className={date} value={i.doneOn ?? ""} onChange={(e) => onMark({ doneOn: e.target.value, ...(e.target.value && !i.delivered ? { delivered: true } : {}) })} aria-label={`${done} on`} title={i.fromSureship ? "Delivery date from SureShip" : `${done} on`} />
-      </div>
-      <div className="mt-2 space-y-2">
+      <p className={`${section} mt-4`}>Status</p>
+      <div className="mt-1.5 divide-y divide-line rounded-xl border border-line px-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 py-2">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-[14px] text-ink"><input type="checkbox" className="size-4 accent-[var(--brand)]" checked={i.delivered} onChange={(e) => onMark({ delivered: e.target.checked })} />{done}</label>
+          <input type="date" className={date} value={i.doneOn ?? ""} onChange={(e) => onMark({ doneOn: e.target.value, ...(e.target.value && !i.delivered ? { delivered: true } : {}) })} aria-label={`${done} on`} title={i.fromSureship ? "Delivery date from SureShip" : `${done} on`} />
+        </div>
         {ask("submitted", "Is the invoice submitted?")}
         {ask("emailed", "Is the invoice emailed?")}
+        <div className="flex flex-wrap items-center justify-between gap-2 py-2">
+          <span className="text-[14px] text-ink">Expected payment date <span className="text-muted">{i.epd ? "" : "(the due date until you pick one)"}</span></span>
+          <input type="date" className={date} value={i.epd ?? i.due ?? ""} onChange={(e) => onMark({ epd: e.target.value })} aria-label="Expected payment date" />
+        </div>
       </div>
-      <label className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line px-3 py-2.5 text-[14px] text-ink">
-        <span>Expected payment date (EPD)</span>
-        <input type="date" className={date} value={i.epd ?? ""} onChange={(e) => onMark({ epd: e.target.value })} aria-label="Expected payment date" />
-      </label>
       {error && <p className="mt-2 text-[13px] text-high">{error}</p>}
       <p className="mt-3 text-[12px] text-muted">Saved as you change it.</p>
     </Modal>
