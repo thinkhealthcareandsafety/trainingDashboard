@@ -255,32 +255,48 @@ export async function addContactPerson(p: { contactId: string; firstName: string
 }
 
 /**
- * The training coordinator (docs/TRAINING_MANAGER_PLAN.md step 2): a contact person on the customer with the designation
- * "Training Coordinator" and their mobile. Someone already there with that email is updated, never added twice: their
- * name and mobile become what was typed (owner, 11 Nov: "think s" stayed when Jasmeet was typed — "1 ofc", rename),
- * the designation only when theirs is empty (an "HR Manager" stays one).
+ * A contact person on the customer with a designation (Training Coordinator, Finance). Someone already there with that
+ * email (no email: that mobile) is updated, never added twice: their name and mobile become what was typed (owner, 11 Nov:
+ * "think s" stayed when Jasmeet was typed — "1 ofc", rename), the designation only when theirs is empty (an "HR Manager"
+ * stays one).
  */
-export async function upsertCoordinator(p: { contactId: string } & Coordinator): Promise<{ id: string; existed: boolean }> {
+export async function upsertContactPerson(p: { contactId: string; firstName: string; lastName: string; email: string; phone: string }, designation: string): Promise<{ id: string; existed: boolean }> {
   const c = await (await kv()).findOne({ _id: KEY });
   if (!c) throw new Error("Zoho Books isn't connected for quotations yet — Admin connects it once");
-  type Person = { contact_person_id?: unknown; email?: string; designation?: string; mobile?: string; first_name?: string; last_name?: string };
+  type Person = { contact_person_id?: unknown; email?: string; designation?: string; mobile?: string; phone?: string; first_name?: string; last_name?: string };
   const people = async () => (((await books(c, "GET", `/contacts/${p.contactId}`)).contact as { contact_persons?: Person[] } | undefined)?.contact_persons ?? []);
-  const mine = (x: Person) => (x.email ?? "").toLowerCase() === p.email;
+  const digits = (x?: string) => (x ?? "").replace(/\D/g, "").slice(-10);
+  const email = p.email.trim().toLowerCase();
+  const mine = (x: Person) => (email ? (x.email ?? "").toLowerCase() === email : Boolean(p.phone) && (digits(x.mobile) === digits(p.phone) || digits(x.phone) === digits(p.phone)));
   const noRight = (e: Error) => { throw /not authori[sz]ed|scope|permission/i.test(e.message) ? new Error("Zoho Books needs one more permission to add contacts — Admin: Reconnect on the Quotations page") : e; };
   const had = (await people()).find(mine);
   if (had?.contact_person_id) {
     const id = String(had.contact_person_id);
-    const same = (had.first_name ?? "") === p.firstName && (had.last_name ?? "") === p.lastName && (had.mobile ?? "").replace(/\D/g, "").endsWith(p.phone) && Boolean(had.designation?.trim());
+    const same = (had.first_name ?? "") === p.firstName && (had.last_name ?? "") === p.lastName && (!p.phone || digits(had.mobile) === digits(p.phone)) && Boolean(had.designation?.trim());
     if (!same) await books(c, "PUT", `/contacts/contactpersons/${id}`, {}, {
-      contact_id: p.contactId, first_name: p.firstName, last_name: p.lastName, email: p.email, mobile: p.phone,
-      ...(had.designation?.trim() ? {} : { designation: COORDINATOR_DESIGNATION }),
+      contact_id: p.contactId, first_name: p.firstName, last_name: p.lastName, ...(email ? { email } : {}), ...(p.phone ? { mobile: p.phone } : {}),
+      ...(had.designation?.trim() ? {} : { designation }),
     }).catch(noRight);
     return { id, existed: true };
   }
-  await books(c, "POST", "/contacts/contactpersons", {}, { contact_id: p.contactId, first_name: p.firstName, ...(p.lastName ? { last_name: p.lastName } : {}), email: p.email, mobile: p.phone, designation: COORDINATOR_DESIGNATION }).catch(noRight);
+  await books(c, "POST", "/contacts/contactpersons", {}, { contact_id: p.contactId, first_name: p.firstName, ...(p.lastName ? { last_name: p.lastName } : {}), ...(email ? { email } : {}), ...(p.phone ? { mobile: p.phone } : {}), designation }).catch(noRight);
   const made = (await people()).find(mine);
-  if (!made?.contact_person_id) throw new Error("Zoho Books took the coordinator but didn't say who was added — check the customer in Zoho");
+  if (!made?.contact_person_id) throw new Error("Zoho Books took the contact but didn't say who was added — check the customer in Zoho");
   return { id: String(made.contact_person_id), existed: false };
+}
+
+/** The training coordinator (docs/TRAINING_MANAGER_PLAN.md step 2): a contact person with the designation "Training Coordinator". */
+export async function upsertCoordinator(p: { contactId: string } & Coordinator): Promise<{ id: string; existed: boolean }> {
+  return upsertContactPerson({ ...p, email: p.email }, COORDINATOR_DESIGNATION);
+}
+
+/** The customer's contact persons (name, mobile, email): the choices when a PI needs a finance person. */
+export async function contactPeople(contactId: string): Promise<{ name: string; phone: string; email: string; designation: string }[]> {
+  const c = await (await kv()).findOne({ _id: KEY });
+  if (!c) return [];
+  type Person = { first_name?: string; last_name?: string; email?: string; mobile?: string; phone?: string; designation?: string };
+  const list = (((await books(c, "GET", `/contacts/${contactId}`)).contact as { contact_persons?: Person[] } | undefined)?.contact_persons ?? []);
+  return list.map((x) => ({ name: [x.first_name, x.last_name].filter(Boolean).join(" ").trim(), phone: String(x.mobile || x.phone || ""), email: String(x.email ?? ""), designation: String(x.designation ?? "") })).filter((x) => x.name || x.email);
 }
 
 export async function createCustomer(n: NewCustomer & { stateName: string }): Promise<{ id: string; name: string }> {

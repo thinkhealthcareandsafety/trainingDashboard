@@ -24,7 +24,9 @@ type Loaded = { draft: PiDraft; email: Email; emailedAt: string | null; live: bo
 const inr = (n: number) => `₹${Math.round(n).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 const label = "text-[12px] font-medium text-muted";
 // Six before the trainer row, so the grid has no hole at two or three columns.
-const FIELD_ORDER: PiFieldKey[] = ["poDate", "poNumber", "trainingDate", "productType", "trainer", "businessType", "leadSource"];
+// The finance person last (owner, 2 Dec: required in Zoho); the first of its three carries the guide's "finance" mark.
+const FIELD_ORDER: PiFieldKey[] = ["poDate", "poNumber", "trainingDate", "productType", "trainer", "businessType", "leadSource", "financeName", "financePhone", "financeEmail"];
+const INPUT_TYPE: Record<string, string> = { date: "date", phone: "tel", email: "email" };
 const reduced = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 /** The email's own needs (Email again needs them too), without the draft's. */
 const emailMissing = (e: Email) => piMissing({ date: "x", fields: { poDate: "x" } }, ["x"], e);
@@ -220,17 +222,18 @@ export function PerformaEditor({ id, onChanged }: { id: string; onChanged?: () =
           const def = PI_FIELDS[k];
           const v = draft.fields[k] ?? "";
           if (k === "trainer") return trainerRow(v);
-          const po = k === "poDate";
+          const po = k === "poDate", fin = k === "financeName";
+          const need: PiNeed | null = po ? "poDate" : fin ? "finance" : null;
           return (
-            <label key={k} data-need={po ? "poDate" : undefined} className={`block ${po ? ring("poDate") : ""}`}>
-              <span className={label}>{def.label}{"required" in def && def.required ? " *" : ""}{po && isNeeded("poDate") && <Need />}</span>
+            <label key={k} data-need={need ?? undefined} className={`block ${need ? ring(need) : ""}`}>
+              <span className={label}>{def.label}{"required" in def && def.required ? " *" : ""}{need && isNeeded(need) && <Need />}</span>
               {def.type === "dropdown" ? (
                 <select className={`${selectCls} mt-1 w-full`} value={def.options.find((o) => o.trim().toLowerCase() === v.trim().toLowerCase()) ?? ""} disabled={!editable} onChange={(e) => setField(k, e.target.value)}>
                   <option value="">—</option>
                   {def.options.map((o) => <option key={o} value={o}>{o.trim()}</option>)}
                 </select>
               ) : (
-                <input type={def.type === "date" ? "date" : "text"} className={`${inputCls} mt-1`} value={v} disabled={!editable} onChange={(e) => setField(k, e.target.value)} />
+                <input type={INPUT_TYPE[def.type] ?? "text"} className={`${inputCls} mt-1`} value={v} disabled={!editable} onChange={(e) => setField(k, e.target.value)} />
               )}
             </label>
           );

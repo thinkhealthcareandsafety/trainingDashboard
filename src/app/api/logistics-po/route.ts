@@ -170,8 +170,11 @@ export async function POST(request: Request) {
         return json({ ok: true });
       case "makeQuote":
         return json({ ok: true, ...(await makeQuote(id, b.send === true, me)) });
-      case "makePi":
-        return json({ ok: true, ...(await makePi(id, me)) });
+      case "makePi": {
+        // No finance person known for the customer (owner, 2 Dec: required on PIs): 409 with what the box needs.
+        const r = await makePi(id, me, b.finance);
+        return "needFinance" in r ? json(r, 409) : json({ ok: true, ...r });
+      }
       case "hide":
         await hidePo(id, b.hide !== false, me.name);
         return json({ ok: true });

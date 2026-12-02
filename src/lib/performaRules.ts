@@ -17,10 +17,18 @@ export const PI_FIELDS = {
   trainingDate: { id: "982417000020925037", label: "Training Date", type: "date" },
   leadSource: { id: "982417000020925014", label: "Lead Source", type: "dropdown", options: ["Indiamart", "BuyAEDINDIA ", "Direct ", "Events ", "Social Media", "Reference ", "Amazon"] },
   businessType: { id: "982417000020925044", label: "Business Type", type: "dropdown", options: ["Autofill", "Products ", "Services", "Both"] },
+  // The finance person (owner, 2 Dec: required in Zoho from now on; used further down our processes).
+  financeName: { id: "982417000025284103", label: "Finance Person's Name", type: "text", required: true },
+  financePhone: { id: "982417000025284106", label: "Finance Person's Number", type: "phone", required: true },
+  financeEmail: { id: "982417000025284109", label: "Finance Person's Email", type: "email", required: true },
   productType: { id: "982417000020925143", label: "Product Type", type: "dropdown", options: ["AED", "Battery ", "pads ", "Training ", "AED( Battery + Pads)", " AED Cabinet", " AED Accessories", " Trauma Kit", " First Aid Training", " CPR Training", " AED Maintenance", " 5SU ", "SAFETY Supplies", " Ambulance Service", " Training Products", " Fire Blanket", " Evacuation", "Other "] },
 } as const;
 export type PiFieldKey = keyof typeof PI_FIELDS;
 export type PiFields = Record<PiFieldKey, string>;
+export const FINANCE_KEYS = ["financeName", "financePhone", "financeEmail"] as const;
+/** The PI's finance fields from a finance person (and back). */
+export const financeFields = (f: { name: string; phone: string; email: string } | null | undefined) => ({ financeName: f?.name ?? "", financePhone: f?.phone ?? "", financeEmail: f?.email ?? "" });
+export const financeOfFields = (f: Partial<PiFields>) => ({ name: (f.financeName ?? "").trim(), phone: (f.financePhone ?? "").trim(), email: (f.financeEmail ?? "").trim().toLowerCase() });
 
 /** Zoho's dropdown values carry stray spaces ("Sumit Shah ", " None"); compared trimmed. */
 export const sameOption = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -36,6 +44,8 @@ export type PiDraft = {
   paymentTerms: string;
   salesperson: string;
   customer: string;
+  /** Zoho's customer id (for their finance person). */
+  customerId?: string;
   fields: PiFields;
   lines: PiLine[];
   notes: string;
@@ -52,9 +62,9 @@ export const trainingNote = (p: Pick<Proposal, "dates" | "location" | "headcount
  * Date, and the training lines at the coordinator's headcount (owner: "it should take whatever value they put; if they
  * didn't, keep ours").
  */
-export function acceptDefaults(p: Proposal | null, today: string): { fields: PiFields; trainingQty: number | null; note: string } {
+export function acceptDefaults(p: Proposal | null, today: string, finance?: { name: string; phone: string; email: string } | null): { fields: PiFields; trainingQty: number | null; note: string } {
   return {
-    fields: { poDate: today, trainer: "None", poNumber: "Verbal", trainingDate: p?.dates[0]?.date ?? "", leadSource: "Direct", businessType: "Services", productType: "Training" },
+    fields: { poDate: today, trainer: "None", poNumber: "Verbal", trainingDate: p?.dates[0]?.date ?? "", leadSource: "Direct", businessType: "Services", productType: "Training", ...financeFields(finance) },
     trainingQty: p?.headcount && p.headcount > 0 ? p.headcount : null,
     note: p ? trainingNote(p) : "",
   };
@@ -118,12 +128,13 @@ export function zohoTrainerFor(picked: string[]): string {
  * order date and Purchase Order Date (Zoho requires them), the trainers; with the email, who it goes to, its subject and
  * message.
  */
-export type PiNeed = "date" | "poDate" | "trainers" | "to" | "subject" | "text";
-export const PI_NEED_LABEL: Record<PiNeed, string> = { date: "Sales order date", poDate: "Purchase Order Date", trainers: "Trainers", to: "To", subject: "Subject", text: "Message" };
+export type PiNeed = "date" | "poDate" | "finance" | "trainers" | "to" | "subject" | "text";
+export const PI_NEED_LABEL: Record<PiNeed, string> = { date: "Sales order date", poDate: "Purchase Order Date", finance: "Finance person", trainers: "Trainers", to: "To", subject: "Subject", text: "Message" };
 export function piMissing(d: { date: string; fields: Partial<PiFields> }, trainers: string[], email?: { to: string[]; subject: string; text: string } | null): PiNeed[] {
   const out: PiNeed[] = [];
   if (!d.date) out.push("date");
   if (!(d.fields.poDate ?? "").trim()) out.push("poDate");
+  if (FINANCE_KEYS.some((k) => !(d.fields[k] ?? "").trim())) out.push("finance");
   if (!trainers.length) out.push("trainers");
   if (email) {
     if (!email.to.length) out.push("to");
@@ -166,6 +177,8 @@ export function readPiEdit(raw: unknown): { fields: PiFields; lines: { lineItemI
     if (def.type === "date" && v && !DATE.test(v)) return { error: `${def.label}: pick a date` };
     if ("required" in def && def.required && !v) return { error: `${def.label} is required in Zoho` };
     if (def.type === "dropdown" && v && !def.options.some((o) => sameOption(o, v))) return { error: `${def.label}: pick one from the list` };
+    if (def.type === "phone" && v && !/^\+?[\d\s()-]{6,20}$/.test(v)) return { error: `${def.label} doesn't look right` };
+    if (def.type === "email" && v && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) return { error: `${def.label} doesn't look right` };
     fields[key] = v;
   }
   const lines: { lineItemId: string; description: string; qty: number; rate: number }[] = [];

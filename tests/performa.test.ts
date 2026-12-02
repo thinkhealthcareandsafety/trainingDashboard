@@ -14,7 +14,7 @@ const proposal = { dates: [{ date: "2099-12-04", time: "10:00" }, { date: "2099-
 
 test("defaults on Convert to PI: today's PO date, Verbal, Training, Services, Direct, the first day as Training Date, the coordinator's headcount", () => {
   const d = acceptDefaults(proposal, "2026-11-12");
-  assert.deepEqual(d.fields, { poDate: "2026-11-12", trainer: "None", poNumber: "Verbal", trainingDate: "2099-12-04", leadSource: "Direct", businessType: "Services", productType: "Training" });
+  assert.deepEqual(d.fields, { poDate: "2026-11-12", trainer: "None", poNumber: "Verbal", trainingDate: "2099-12-04", leadSource: "Direct", businessType: "Services", productType: "Training", financeName: "", financePhone: "", financeEmail: "" });
   assert.equal(d.trainingQty, 36);
   assert.match(d.note, /^Training: Fri, 4 Dec 2099, 10:00 am \+ Sat, 5 Dec 2099 \(tentative\) · The Grand · Ballroom 2 · 36 people$/);
   assert.equal(acceptDefaults(null, "2026-11-12").trainingQty, null);
@@ -35,7 +35,7 @@ test("custom fields go to Zoho spelt as Zoho has them; read back trimmed-equal; 
 });
 
 test("an edit is checked: PO date required, dropdowns from the list, dates as dates, quantities above 0", () => {
-  const good = { date: "2026-11-12", shipmentDate: "", notes: "n", fields: { poDate: "2026-11-12", trainer: "Other", trainingDate: "2099-12-04" }, lines: [{ lineItemId: "123", description: "d", qty: 36, rate: 1500 }] };
+  const good = { date: "2026-11-12", shipmentDate: "", notes: "n", fields: { poDate: "2026-11-12", trainer: "Other", trainingDate: "2099-12-04", financeName: "Test Person", financePhone: "+91 90000 00000", financeEmail: "finance@example.com" }, lines: [{ lineItemId: "123", description: "d", qty: 36, rate: 1500 }] };
   const r = readPiEdit(good);
   assert.ok(!("error" in r) && r.lines[0].qty === 36);
   const err = (patch: object) => (readPiEdit({ ...good, ...patch }) as { error: string }).error;
@@ -45,6 +45,10 @@ test("an edit is checked: PO date required, dropdowns from the list, dates as da
   assert.match(err({ lines: [{ lineItemId: "123", qty: 0, rate: 1 }] }), /more than 0/);
   assert.match(err({ lines: [{ lineItemId: "x", qty: 1, rate: 1 }] }), /Reopen/);
   assert.match(err({ lines: [] }), /needs its lines/);
+  // The finance person (owner, 2 Dec): required in Zoho; number and email checked.
+  assert.match(err({ fields: { ...good.fields, financeName: "" } }), /Finance Person's Name is required/);
+  assert.match(err({ fields: { ...good.fields, financePhone: "call me" } }), /Number doesn't look right/);
+  assert.match(err({ fields: { ...good.fields, financeEmail: "nope" } }), /Email doesn't look right/);
 });
 
 test("the Performa email fills in the training", () => {
@@ -85,8 +89,14 @@ test("routes: Accept needs a proposal and makes nothing when Zoho can't be reach
   await seed();
   assert.equal((await post({ action: "accept", id: "1" })).status, 400);
   await propose(RIYA, "1", proposal);
+  // No finance person known for the customer (owner, 2 Dec): the box is asked for, nothing reaches Zoho.
+  const ask = await post({ action: "accept", id: "1" });
+  assert.equal(ask.status, 409);
+  assert.equal((await ask.json()).needFinance, true);
+  // A half-typed one is refused the same way, with why.
+  assert.match((await (await post({ action: "accept", id: "1", finance: { name: "Test Person", phone: "", email: "" } })).json()).error, /number/);
   // Tests never reach Zoho: Accept fails safely and the training is not marked confirmed.
-  assert.equal((await post({ action: "accept", id: "1" })).status, 502);
+  assert.equal((await post({ action: "accept", id: "1", finance: { name: "Test Person", phone: "+91 90000 00000", email: "finance@example.com" } })).status, 502);
   assert.equal((await staffPortal(["1"])).get("1")?.status, "Accepted");
   assert.equal((await post({ action: "pisave", id: "1", edit: {} })).status, 404);
   assert.equal((await tmGet(new Request("http://x/api/training-management?pi=1", { headers: ashish }))).status, 404);
@@ -131,7 +141,7 @@ test("trainers before Mark confirmed: at least one, no repeats; Zoho's Trainer N
   assert.equal(zohoTrainer(["Ravi Kumar", "Neha"]), "Other ");
   assert.equal(zohoTrainer([]), "Other ");
   const d = { salesorderId: "1", number: "P", status: "draft", reference: "", date: "2026-11-13", shipmentDate: "", paymentTerms: "", salesperson: "", customer: "", notes: "n", total: 0,
-    fields: { poDate: "2026-11-13", trainer: " None", poNumber: "Verbal", trainingDate: "", leadSource: "Direct ", businessType: "Services", productType: "Training " },
+    fields: { poDate: "2026-11-13", trainer: " None", poNumber: "Verbal", trainingDate: "", leadSource: "Direct ", businessType: "Services", productType: "Training ", financeName: "Test Person", financePhone: "+91 90000 00000", financeEmail: "finance@example.com" },
     lines: [{ lineItemId: "9", itemId: "cpr", name: "CPR", description: "d", qty: 15, rate: 0, training: true }] };
   const e = editOf(d, { trainer: zohoTrainer(["Ashish Dalal"]) });
   assert.equal(e.fields.trainer, "Ashish Dalal");
@@ -183,9 +193,10 @@ test("the Performa's Trainer Name and the Trainers picker follow each other (own
 });
 
 test("Mark confirmed's guide: what's still needed, in page order; the email's fields only when sending (owner, 16 Nov)", () => {
-  const d = { date: "2026-11-16", fields: { poDate: "2026-11-16" } };
+  const d = { date: "2026-11-16", fields: { poDate: "2026-11-16", financeName: "Test Person", financePhone: "+91 90000 00000", financeEmail: "finance@example.com" } };
   assert.deepEqual(piMissing(d, ["Sumit Shah"]), []);
-  assert.deepEqual(piMissing({ date: "", fields: { poDate: " " } }, []), ["date", "poDate", "trainers"]);
+  assert.deepEqual(piMissing({ date: "", fields: { poDate: " " } }, []), ["date", "poDate", "finance", "trainers"]);
+  assert.deepEqual(piMissing({ date: "2026-11-16", fields: { poDate: "2026-11-16", financeName: "A" } }, ["Sumit Shah"]), ["finance"]);
   assert.deepEqual(piMissing(d, ["Sumit Shah"], { to: [], subject: " ", text: "Hi" }), ["to", "subject"]);
   assert.deepEqual(piMissing(d, [], { to: ["a@b.in"], subject: "S", text: "" }), ["trainers", "text"]);
   assert.equal(PI_NEED_LABEL.poDate, "Purchase Order Date");

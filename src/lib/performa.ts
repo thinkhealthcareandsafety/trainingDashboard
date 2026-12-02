@@ -2,7 +2,7 @@ import "server-only";
 import { booksApi } from "./quotations";
 import { writeThroughLater } from "./writeThrough";
 import { db } from "./db";
-import { type PiDraft, type PiFields, type PiLine, acceptDefaults, fieldsFromZoho, readPiEdit, zohoCustomFields } from "./performaRules";
+import { type PiDraft, type PiFields, type PiLine, acceptDefaults, fieldsFromZoho, financeFields, financeOfFields, readPiEdit, zohoCustomFields } from "./performaRules";
 import type { Proposal } from "./portalRules";
 
 /*
@@ -28,6 +28,7 @@ function toDraft(so: Z, trainingIds: Set<string>): PiDraft {
     paymentTerms: str(so.payment_terms_label),
     salesperson: str(so.salesperson_name),
     customer: str(so.customer_name),
+    customerId: str(so.customer_id),
     fields: fieldsFromZoho(so.custom_fields as Z[] | undefined),
     lines: ((so.line_items as Z[]) ?? []).map((li): PiLine => ({
       lineItemId: str(li.line_item_id), itemId: str(li.item_id), name: str(li.name), description: str(li.description),
@@ -41,12 +42,13 @@ function toDraft(so: Z, trainingIds: Set<string>): PiDraft {
 /**
  * Accept: the quotation becomes a Draft Performa in Zoho. Same customer, contacts, lines, prices, taxes, discount and
  * terms as the quote; reference = the quote number; the training lines at the coordinator's headcount; Training Date,
- * PO date / number and Product Type filled; the training's date, place and headcount in the Notes.
+ * PO date / number and Product Type filled; the training's date, place and headcount in the Notes; the finance person
+ * (owner, 2 Dec: required in Zoho), which the caller found (the customer's last one) or was given.
  */
-export async function convertToPerforma(estimateId: string, proposal: Proposal | null, trainingIds: Set<string>, today: string, salesperson?: string): Promise<PiDraft> {
+export async function convertToPerforma(estimateId: string, proposal: Proposal | null, trainingIds: Set<string>, today: string, salesperson?: string, finance?: { name: string; phone: string; email: string } | null): Promise<PiDraft> {
   const e = (await booksApi("GET", `/estimates/${estimateId}`)).estimate as Z | undefined;
   if (!e) throw new Error("Zoho Books didn't give the quotation");
-  const d = acceptDefaults(proposal, today);
+  const d = acceptDefaults(proposal, today, finance);
   const lines = ((e.line_items as Z[]) ?? []).map((li) => ({
     item_id: str(li.item_id),
     ...(str(li.name) ? { name: str(li.name) } : {}),
@@ -98,14 +100,24 @@ export async function salespersonFor(me: { id: string; name: string }): Promise<
   return names.find((n) => n.split(/\s+/)[0].toLowerCase() === first);
 }
 
+/** The draft to edit; a draft with no finance person yet shows the customer's current one (saved when it's saved). */
 export async function readPerforma(salesorderId: string, trainingIds: Set<string>): Promise<PiDraft> {
   const so = (await booksApi("GET", `/salesorders/${salesorderId}`)).salesorder as Z | undefined;
   if (!so) throw new Error("Zoho Books didn't give the Performa");
-  return toDraft(so, trainingIds);
+  const d = toDraft(so, trainingIds);
+  if (d.status === "draft" && d.customerId && !d.fields.financeName && !d.fields.financePhone && !d.fields.financeEmail) {
+    const { currentFinance } = await import("./accounts");
+    const f = await currentFinance(d.customerId).catch(() => null);
+    if (f) d.fields = { ...d.fields, ...financeFields(f) };
+  }
+  return d;
 }
 
-/** Our edit saved straight to the Zoho draft. Only a Draft is changed here; a sent one is changed in Zoho. */
-export async function savePerforma(salesorderId: string, raw: unknown, trainingIds: Set<string>): Promise<PiDraft | { error: string }> {
+/**
+ * Our edit saved straight to the Zoho draft. Only a Draft is changed here; a sent one is changed in Zoho. Its finance
+ * person becomes the customer's current one (and a contact on the customer in Zoho).
+ */
+export async function savePerforma(salesorderId: string, raw: unknown, trainingIds: Set<string>, by = ""): Promise<PiDraft | { error: string }> {
   const edit = readPiEdit(raw);
   if ("error" in edit) return edit;
   const now = await readPerforma(salesorderId, trainingIds);
@@ -119,6 +131,11 @@ export async function savePerforma(salesorderId: string, raw: unknown, trainingI
     date: edit.date, shipment_date: edit.shipmentDate, notes: edit.notes, line_items, custom_fields: zohoCustomFields(edit.fields as PiFields),
   })).salesorder as Z | undefined;
   writeThroughLater([{ kind: "salesorders", id: salesorderId, ...(so ? { doc: so } : {}) }]);
+  const fin = financeOfFields(edit.fields);
+  if (now.customerId && fin.name) {
+    const { recordFinance } = await import("./accounts");
+    await recordFinance(now.customerId, fin, by || "PI editor").catch((e) => console.error(`[performa] finance person for ${now.customerId}: ${e instanceof Error ? e.message : e}`));
+  }
   return so ? toDraft(so, trainingIds) : readPerforma(salesorderId, trainingIds);
 }
 

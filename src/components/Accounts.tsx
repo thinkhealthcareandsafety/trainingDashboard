@@ -67,10 +67,12 @@ export function Accounts() {
     patchInvoice(c.id, i.id, { notes: r.notes as Note[] });
     return null;
   };
+  /** Saved here and as a contact person on the customer in Zoho (designation Finance); the one used last is the default. */
   const saveFinance = async (c: AccCustomer, f: Finance): Promise<string | null> => {
     const r = await post({ customerId: c.id, finance: f });
     if (r.error) return r.error;
-    setRes((x) => x && { ...x, customers: x.customers.map((y) => (y.id === c.id ? { ...y, finance: r.finance ?? undefined } : y)) });
+    setRes((x) => x && { ...x, customers: x.customers.map((y) => (y.id === c.id ? { ...y, finance: r.finance ?? undefined, earlier: r.earlier?.length ? r.earlier : undefined } : y)) });
+    setError(r.zohoError ? `${c.name}: saved here, but Zoho didn't add the contact (${r.zohoError})` : "");
     return null;
   };
 
@@ -102,7 +104,7 @@ function Customer({ c, onOpen, onFinance }: { c: AccCustomer; onOpen: (i: AccInv
           <h2 className="truncate text-[17px] font-semibold text-ink" title={c.name}>{c.name}</h2>
           <p className="text-[14px] text-muted"><b className="num font-semibold text-ink">{fmtINR(c.owed)}</b> due · {c.invoices.length} {c.invoices.length === 1 ? "invoice" : "invoices"}</p>
         </div>
-        <div className="w-full sm:w-auto sm:max-w-sm"><FinanceLine f={c.finance} onSave={onFinance} /></div>
+        <div className="w-full sm:w-auto sm:max-w-sm"><FinanceLine f={c.finance} earlier={c.earlier} onSave={onFinance} /></div>
       </div>
       <div className="mt-3 grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(12rem,1fr))]">
         {c.invoices.map((i) => <Chip key={i.id} i={i} onClick={() => onOpen(i)} />)}
@@ -113,8 +115,11 @@ function Customer({ c, onOpen, onFinance }: { c: AccCustomer; onOpen: (i: AccInv
 
 const linkCls = "rounded-md px-1.5 py-0.5 text-[13.5px] font-semibold text-brand hover:bg-brand-soft";
 
-/** The customer's finance person, with one-tap Call / Email; or a small form to add / change it. */
-function FinanceLine({ f, onSave }: { f?: Finance; onSave: (f: Finance) => Promise<string | null> }) {
+/**
+ * The customer's finance person, with one-tap Call / Email; or a small form to add / change it, with the ones used before
+ * as one-tap choices. Saving also adds them to the customer in Zoho.
+ */
+function FinanceLine({ f, earlier, onSave }: { f?: Finance; earlier?: Finance[]; onSave: (f: Finance) => Promise<string | null> }) {
   const [edit, setEdit] = useState(false);
   const [v, setV] = useState<Finance>({ name: "", phone: "", email: "" });
   const [busy, setBusy] = useState(false);
@@ -136,10 +141,17 @@ function FinanceLine({ f, onSave }: { f?: Finance; onSave: (f: Finance) => Promi
   );
   return (
     <div className="space-y-1.5 sm:w-72">
+      {Boolean(earlier?.length) && (
+        <div className="flex flex-wrap gap-1">
+          <span className="w-full text-[12.5px] text-muted">Used before</span>
+          {earlier!.map((e, k) => <button key={k} type="button" className="rounded-full border border-line px-2.5 py-1 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink" onClick={() => setV(e)} title={[e.phone, e.email].filter(Boolean).join(" · ")}>{e.name || e.email || e.phone}</button>)}
+        </div>
+      )}
       {field("name", "Full name")}
       {field("phone", "Contact number", "tel")}
       {field("email", "Email address", "email")}
       {err && <p className="text-[13px] text-high">{err}</p>}
+      <p className="text-[12px] text-muted">Also added to the customer in Zoho, and used on their next PI.</p>
       <div className="flex justify-end gap-1">
         <button type="button" className="h-8 rounded-md px-2 text-[13.5px] text-muted hover:text-ink" onClick={() => setEdit(false)}>Cancel</button>
         <button type="button" className={`${btn.primary} !h-8 !px-3 !text-[13.5px]`} onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</button>
@@ -227,7 +239,7 @@ function Details({ c, i, error, onMark, onNote, onFinance, onGo, onClose }: {
       )}
       <dl className="divide-y divide-line rounded-xl border border-line px-3">
         {row("Customer name", <span className="font-semibold">{c.name}</span>)}
-        {row("Finance contact", <FinanceLine f={c.finance} onSave={onFinance} />)}
+        {row("Finance contact", <FinanceLine f={c.finance} earlier={c.earlier} onSave={onFinance} />)}
         {row("Invoice number", <span className="num font-semibold">{i.number}</span>)}
         {row("Invoice date", day(i.date))}
         {row("Due date", <>{i.due ? day(i.due) : "—"}{late > 0 && <span className="ml-2 rounded-full bg-medium-bg px-2.5 py-0.5 text-[13.5px] font-semibold text-medium">{late} days late</span>}</>)}

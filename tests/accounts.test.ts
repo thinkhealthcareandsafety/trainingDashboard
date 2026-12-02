@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { type AccInvoice, cleanFinance, cleanMarks, cleanNote, groupByCustomer, isOverdue, sortCustomers } from "@/lib/accountsRules";
+import { type AccInvoice, cleanFinance, cleanMarks, cleanNote, financeList, groupByCustomer, isOverdue, piFinance, samePerson, sortCustomers, useFinance } from "@/lib/accountsRules";
 
 // Made-up data only (the repo is public).
 const inv = (customerId: string, number: string, date: string, total: number, balance: number): AccInvoice & { customerId: string; customerName: string } => ({
@@ -16,12 +16,13 @@ test("overdue: Zoho's overdue with something owed, or partly paid past its due d
 });
 
 test("a column per customer: newest invoice first inside; the customer with the newest invoice first", () => {
-  const out = groupByCustomer([inv("a", "INV-1", "2026-10-01", 1000, 1000), inv("b", "INV-2", "2026-11-20", 500, 200), inv("a", "INV-3", "2026-11-05", 300, 300)], new Map([["a", { name: "Test Person", phone: "", email: "" }]]));
+  const out = groupByCustomer([inv("a", "INV-1", "2026-10-01", 1000, 1000), inv("b", "INV-2", "2026-11-20", 500, 200), inv("a", "INV-3", "2026-11-05", 300, 300)], new Map([["a", [{ name: "Test Person", phone: "", email: "" }, { name: "Old Person", phone: "", email: "" }]]]));
   assert.deepEqual(out.map((c) => c.id), ["b", "a"]);
   assert.deepEqual(out[1].invoices.map((i) => i.number), ["INV-3", "INV-1"]);
   assert.equal(out[1].owed, 1300);
   assert.equal(out[1].billed, 1300);
   assert.equal(out[1].finance?.name, "Test Person");
+  assert.equal(out[1].earlier?.[0].name, "Old Person");
   assert.equal(out[0].finance, undefined);
 });
 
@@ -55,4 +56,25 @@ test("sort: newest as grouped, biggest due first, or oldest due date first", () 
   assert.deepEqual(sortCustomers(list, "newest").map((c) => c.id), ["a", "b", "c"]);
   assert.deepEqual(sortCustomers(list, "due").map((c) => c.id), ["b", "c", "a"]);
   assert.deepEqual(sortCustomers(list, "late").map((c) => c.id), ["c", "b", "a"]);
+});
+
+test("finance people: the one used last comes first; the same person moves up, never twice; old docs read as one", () => {
+  const a = { name: "Person A", phone: "90000 00001", email: "a@example.com" }, b = { name: "Person B", phone: "", email: "b@example.com" };
+  let list = useFinance([], a, "Sumit", "2026-12-01");
+  list = useFinance(list, b, "Shikha", "2026-12-02");
+  assert.deepEqual(list.map((x) => x.name), ["Person B", "Person A"]);
+  list = useFinance(list, { ...a, name: "Person A (new name)", email: "A@Example.com" }, "Sumit", "2026-12-03", "cp1");
+  assert.deepEqual(list.map((x) => x.name), ["Person A (new name)", "Person B"]);
+  assert.equal(list[0].contactPersonId, "cp1");
+  assert.ok(samePerson({ name: "", phone: "+91 90000 00001", email: "" }, { name: "", phone: "9000000001", email: "" }));
+  assert.ok(!samePerson({ name: "", phone: "", email: "" }, { name: "", phone: "", email: "" }));
+  assert.deepEqual(financeList({ name: "Old One", phone: "", email: "old@example.com" }).map((x) => x.name), ["Old One"]);
+  assert.deepEqual(financeList(null), []);
+});
+
+test("a PI's finance person needs all three: name, number, email", () => {
+  assert.deepEqual(piFinance({ name: " Test Person ", phone: "+91 90000 00000", email: "T@Example.com" }), { name: "Test Person", phone: "+91 90000 00000", email: "t@example.com" });
+  assert.match((piFinance({ name: "A", phone: "", email: "a@example.com" }) as { error: string }).error, /number/);
+  assert.match((piFinance({ name: "A", phone: "9000000000", email: "" }) as { error: string }).error, /email/);
+  assert.match((piFinance(null) as { error: string }).error, /name, number and email/);
 });

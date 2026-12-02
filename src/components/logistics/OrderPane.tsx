@@ -6,6 +6,7 @@ import { PO_STEPS, orderShipState, orderStage, stepOf, stockNote, waitTone, wait
 import { zohoUrl } from "@/lib/zohoLinks";
 import { API, Busy, CustomerRow, Lines, QuoteAndPi, type Shared, ShipTo, field, mainBtn, post, when } from "./parts";
 import { SureshipTimeline } from "./SureshipTimeline";
+import { isNeedFinance, useFinanceAsk } from "../FinancePicker";
 
 /*
  * One order (owner, 30 Nov: "see all POs, their progress and not too many details"). Top to bottom: who and which PO,
@@ -55,10 +56,13 @@ export function OrderPane({ po, canMake, needItems, items, onChange, sureshipUrl
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState("");
   const [menu, setMenu] = useState(false);
-  const act = async (what: string, body: Record<string, unknown>) => {
+  const finance = useFinanceAsk();
+  const act = async (what: string, body: Record<string, unknown>): Promise<Record<string, unknown> | null> => {
     setBusy(what); setErr("");
     const j = await post({ id: po._id, ...body });
     setBusy("");
+    // Making a PI with no finance person known for the customer: ask, then make it with what was picked (owner, 2 Dec).
+    if (isNeedFinance(j)) { const f = await finance.ask(j); return f ? act(what, { ...body, finance: f }) : null; }
     if (j.error) { setErr(String(j.error)); return null; }
     await onChange();
     return j;
@@ -71,6 +75,7 @@ export function OrderPane({ po, canMake, needItems, items, onChange, sureshipUrl
   const doneSteps = PO_STEPS.filter((s) => po.steps[s.key]);
   return (
     <article className="space-y-4 px-5 py-5 sm:px-6">
+      {finance.box}
       {/* Who and which PO */}
       <div className="space-y-1.5">
         <div className="flex items-start gap-2">

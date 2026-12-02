@@ -7,6 +7,8 @@ import { type Proposal, fmtProposalDate } from "@/lib/portalRules";
 import { Modal, Skeleton, btn, inputCls, selectCls } from "./ui";
 import { QuoteStory } from "./QuoteStory";
 import { PerformaEditor } from "./PerformaEditor";
+import { isNeedFinance, useFinanceAsk } from "./FinancePicker";
+import type { Finance } from "@/lib/accountsRules";
 import type { TrainingSort, TrainingSortKey } from "@/lib/uiPrefs";
 import type { HistoryLine, SentEmail } from "@/lib/quoteStory";
 import { useLive } from "@/lib/live";
@@ -209,17 +211,24 @@ function piAction(x: Quote, onChanged: () => void): Record<string, React.ReactNo
 function ConvertToPi({ id, p, onChanged }: { id: string; p: Proposal; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
+  const finance = useFinanceAsk();
   const convert = async () => {
     if (!window.confirm(`Convert to PI? The quotation becomes a Draft Performa in Zoho (training at ${p.headcount} people, Training Date ${fmtProposalDate(p.dates[0])}), and the coordinator can't change the date any more. You check it, then Mark confirmed.`)) return;
-    setBusy(true); setMsg("");
-    const r = await fetch("/api/training-management", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "accept", id }) }).catch(() => null);
-    const j = r ? ((await r.json().catch(() => ({}))) as { ok?: boolean; error?: string }) : { error: "Couldn't reach the server" };
-    setBusy(false);
-    if (!j.ok) return setMsg(j.error ?? "Couldn't convert it");
-    onChanged();
+    setMsg("");
+    // The customer's finance person goes on the PI by itself; only when there's none, the box asks (owner, 2 Dec).
+    for (let picked: Finance | undefined; ;) {
+      setBusy(true);
+      const r = await fetch("/api/training-management", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "accept", id, ...(picked ? { finance: picked } : {}) }) }).catch(() => null);
+      const j = r ? ((await r.json().catch(() => ({}))) as { ok?: boolean; error?: string }) : { error: "Couldn't reach the server" };
+      setBusy(false);
+      if (isNeedFinance(j)) { const f = await finance.ask(j); if (!f) return; picked = f; continue; }
+      if (!j.ok) return setMsg(j.error ?? "Couldn't convert it");
+      return onChanged();
+    }
   };
   return (
     <div className="space-y-1.5">
+      {finance.box}
       <button type="button" className={btn.primary} disabled={busy} onClick={convert}>{busy ? "Making it in Zoho…" : "Convert to PI"}</button>
       {msg ? <p className="line-clamp-2 text-[12.5px] text-high" role="alert" title={msg}>{msg}</p> : <p className="text-[12.5px] text-muted">Confirm with the client first.</p>}
     </div>

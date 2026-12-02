@@ -132,7 +132,7 @@ async function handlePOST(request: Request) {
   const me = await signedInMember(request);
   if (!me) return unauthorized();
   if (!mayUse(me)) return Response.json({ error: "Trainings aren't on your account" }, { status: 403 });
-  const b = (await request.json().catch(() => null)) as { action?: string; id?: unknown; name?: unknown; email?: unknown; phone?: unknown; edit?: unknown; send?: unknown; trainers?: unknown; to?: unknown; cc?: unknown; subject?: unknown; text?: unknown } | null;
+  const b = (await request.json().catch(() => null)) as { action?: string; id?: unknown; name?: unknown; email?: unknown; phone?: unknown; edit?: unknown; send?: unknown; trainers?: unknown; to?: unknown; cc?: unknown; subject?: unknown; text?: unknown; finance?: unknown } | null;
   const id = String(b?.id ?? "").slice(0, 30);
   if (!/^\d+$/.test(id)) return Response.json({ error: "Unknown training" }, { status: 400 });
   try {
@@ -178,7 +178,12 @@ async function handlePOST(request: Request) {
       if (t.confirmed) return Response.json({ error: `Already accepted: ${t.confirmed.number}` }, { status: 409 });
       // Zoho converts only an Accepted quote: marked when the coordinator accepted; again here in case that didn't go through.
       if (q.status !== "accepted") await setQuoteStatus(id, "accepted").catch((e) => console.error("[training-management] couldn't mark the quote Accepted:", e));
-      const draft = await convertToPerforma(id, t.proposal, await trainingSet(), indiaToday(), await salespersonFor(me));
+      // The finance person (owner, 2 Dec: required on PIs): the customer's last one, else the box asks (409 needFinance).
+      const { financeForNewPi, recordFinance } = await import("@/lib/accounts");
+      const fin = await financeForNewPi(q.customerId, q.customer, b.finance);
+      if ("needFinance" in fin) return Response.json(fin, { status: 409 });
+      const draft = await convertToPerforma(id, t.proposal, await trainingSet(), indiaToday(), await salespersonFor(me), fin.finance);
+      await recordFinance(q.customerId, fin.finance, me.name).catch(() => {});
       await markConfirmed(id, { at: new Date().toISOString(), by: me.name, salesorderId: draft.salesorderId, number: draft.number });
       console.log(`[training-management] ${me.name} accepted ${q.number}'s date: ${draft.number} (draft)`);
       return Response.json({ ok: true, draft });
@@ -187,7 +192,7 @@ async function handlePOST(request: Request) {
     if (b?.action === "pisave") {
       const t = await trainingDoc(id);
       if (!t?.confirmed) return Response.json({ error: "This training has no Performa yet" }, { status: 404 });
-      const r = await savePerforma(t.confirmed.salesorderId, b.edit, await trainingSet());
+      const r = await savePerforma(t.confirmed.salesorderId, b.edit, await trainingSet(), me.name);
       return "error" in r ? Response.json({ error: r.error }, { status: 400 }) : Response.json({ ok: true, draft: r });
     }
 

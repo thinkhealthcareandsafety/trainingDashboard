@@ -5,6 +5,8 @@
  */
 
 export type Finance = { name: string; phone: string; email: string };
+/** A finance person as used for a customer (owner, 2 Dec: there can be several; the one used last is the default). */
+export type FinanceUse = Finance & { at: string; by: string; contactPersonId?: string };
 export type Note = { text: string; by: string; at: string };
 export type SortKey = "newest" | "due" | "late";
 /** What we mark on an invoice here (kept in MongoDB `accountsInvoices`, never in Zoho). */
@@ -21,7 +23,7 @@ export type AccInvoice = {
   /** Notes on chasing it (owner, 2 Dec), oldest first: what was said, who wrote it, when. */
   notes?: Note[];
 };
-export type AccCustomer = { id: string; name: string; billed: number; owed: number; latest: string; finance?: Finance; invoices: AccInvoice[] };
+export type AccCustomer = { id: string; name: string; billed: number; owed: number; latest: string; finance?: Finance; /** Finance people used before, newest first. */ earlier?: Finance[]; invoices: AccInvoice[] };
 
 type Row = { status?: unknown; due_date?: unknown; balance?: unknown };
 /** Overdue: Zoho says so, or partly paid with the due date gone and something still owed. */
@@ -32,10 +34,10 @@ export function isOverdue(r: Row, today: string): boolean {
 }
 
 /** Customers with their invoices: the customer whose latest invoice is newest comes first; inside, newest invoice first. */
-export function groupByCustomer(list: (AccInvoice & { customerId: string; customerName: string })[], finance: Map<string, Finance>): AccCustomer[] {
+export function groupByCustomer(list: (AccInvoice & { customerId: string; customerName: string })[], finance: Map<string, Finance[]>): AccCustomer[] {
   const by = new Map<string, AccCustomer>();
   for (const { customerId, customerName, ...i } of list) {
-    const c = by.get(customerId) ?? { id: customerId, name: customerName, billed: 0, owed: 0, latest: "", invoices: [], ...(finance.has(customerId) ? { finance: finance.get(customerId) } : {}) };
+    const c = by.get(customerId) ?? { id: customerId, name: customerName, billed: 0, owed: 0, latest: "", invoices: [], ...financeOf(finance.get(customerId)) };
     c.invoices.push(i);
     c.billed += i.total;
     c.owed += i.balance;
@@ -80,6 +82,40 @@ export function cleanMarks(raw: unknown): { set: Marks; clear: (keyof Marks)[] }
   }
   if (!Object.keys(set).length && !clear.length) return { error: "Nothing to change" };
   return { set, clear };
+}
+
+const financeOf = (list?: Finance[]) => (list?.length ? { finance: list[0], ...(list.length > 1 ? { earlier: list.slice(1) } : {}) } : {});
+
+/** The same person: same email, else (no email on either) same phone digits. */
+export function samePerson(a: Finance, b: Finance): boolean {
+  if (a.email && b.email) return a.email.toLowerCase() === b.email.toLowerCase();
+  const d = (x: string) => x.replace(/\D/g, "").slice(-10);
+  return Boolean(a.phone && b.phone && d(a.phone) === d(b.phone));
+}
+
+/** `f` becomes the customer's current finance person: first in the list; the same person moves up, never twice; 10 kept. */
+export function useFinance(list: FinanceUse[], f: Finance, by: string, at: string, contactPersonId?: string): FinanceUse[] {
+  const had = list.find((x) => samePerson(x, f));
+  const id = contactPersonId ?? had?.contactPersonId;
+  return [{ ...f, at, by, ...(id ? { contactPersonId: id } : {}) }, ...list.filter((x) => x !== had)].slice(0, 10);
+}
+
+/** A stored finance doc as its list: the old one-person shape ({ name, phone, email }) reads as a list of one. */
+export function financeList(doc: { list?: FinanceUse[]; name?: string; phone?: string; email?: string; at?: string; by?: string } | null | undefined): FinanceUse[] {
+  if (!doc) return [];
+  if (Array.isArray(doc.list)) return doc.list;
+  return doc.name || doc.phone || doc.email ? [{ name: doc.name ?? "", phone: doc.phone ?? "", email: doc.email ?? "", at: doc.at ?? "", by: doc.by ?? "" }] : [];
+}
+
+/** A finance person for a PI: Zoho needs all three (name, number, email), each looking right. */
+export function piFinance(raw: unknown): Finance | { error: string } {
+  const f = cleanFinance(raw);
+  if (!f) return { error: "Type the finance person's name, number and email" };
+  if ("error" in f) return f;
+  if (!f.name) return { error: "Type the finance person's name" };
+  if (!f.phone) return { error: "Type the finance person's number" };
+  if (!f.email) return { error: "Type the finance person's email" };
+  return f;
 }
 
 /** The finance person typed in: a name, and a phone or email that look right (blank is fine). All blank = removed. */

@@ -2,14 +2,16 @@ import "server-only";
 import { db } from "./db";
 import type { ZItem } from "./zoho";
 import type { ShipLite } from "./poIntake";
-import { type AccCustomer, type AccInvoice, type Finance, type Marks, type Note, cleanFinance, cleanMarks, cleanNote, groupByCustomer, isOverdue } from "./accountsRules";
+import { type AccCustomer, type AccInvoice, type Finance, type FinanceUse, type Marks, type Note, cleanFinance, cleanMarks, cleanNote, financeList, groupByCustomer, isOverdue, piFinance, useFinance } from "./accountsRules";
 import { piOf } from "./invoiceConverterRules";
 
 /*
  * Accounts → Overdue invoices (owner, 2 Dec). The invoices come from our copy of Zoho (salesDocs, kept fresh by the sync),
  * so opening the page costs no Zoho call. What's marked here lives in MongoDB only:
  *  - accountsInvoices { _id: invoice id, delivered, doneOn, submitted, emailed, epd, notes: [{ text, by, at }] (last 50), by, at }
- *  - accountsFinance  { _id: customer id, name, phone, email, by, at }
+ *  - accountsFinance  { _id: customer id, list: [{ name, phone, email, at, by, contactPersonId }] } newest first: the finance
+ *    people used for the customer, the first is the default on the next PI (owner, 2 Dec); each is also a contact person
+ *    on the customer in Zoho (designation "Finance"). An older doc { name, phone, email } reads as a list of one.
  * Delivery dates come from SureShip (its kept copy, never waited for) when a shipment carries the invoice
  * or its PI; a date typed here wins. Goods vs service: from Zoho Analytics' copy of the invoice lines (training items =
  * service, "completed" instead of "delivered").
@@ -17,7 +19,8 @@ import { piOf } from "./invoiceConverterRules";
 
 type SalesRow = { _id: string; id: string; row: Record<string, unknown> };
 type MarkDoc = Marks & { _id: string; by?: string; at?: string; notes?: Note[] };
-type FinanceDoc = Finance & { _id: string; by?: string; at?: string };
+type FinanceDoc = { _id: string; list?: FinanceUse[]; name?: string; phone?: string; email?: string; by?: string; at?: string };
+export const FINANCE_DESIGNATION = "Finance";
 
 const istToday = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
 const istDate = (iso: string) => (Number.isNaN(Date.parse(iso)) ? iso.slice(0, 10) : new Date(Date.parse(iso) + 5.5 * 3600_000).toISOString().slice(0, 10));
@@ -81,7 +84,7 @@ export async function accountsBoard(): Promise<{ customers: AccCustomer[] }> {
       submitted: Boolean(m.submitted), emailed: Boolean(m.emailed), ...(m.epd ? { epd: m.epd } : {}), ...(m.notes?.length ? { notes: m.notes } : {}),
     };
   });
-  const fin = new Map(finance.map(({ _id, name, phone, email }) => [_id, { name, phone, email }]));
+  const fin = new Map(finance.map((d) => [d._id, financeList(d).map(({ name, phone, email }) => ({ name, phone, email }))]));
   return { customers: groupByCustomer(list, fin) };
 }
 
@@ -109,12 +112,71 @@ export async function addNote(invoiceId: string, raw: unknown, by: string): Prom
   return doc?.notes ?? [note];
 }
 
-/** A customer's finance person (all blank removes it). */
-export async function setFinance(customerId: string, raw: unknown, by: string): Promise<Finance | null> {
+/** The customer's finance people, newest first (the first is the default). */
+export async function financeFor(customerId: string): Promise<FinanceUse[]> {
+  return financeList(await (await financeCol()).findOne({ _id: customerId }));
+}
+/** The finance person to put on a new PI: the one used last for this customer. */
+export async function currentFinance(customerId: string): Promise<Finance | null> {
+  const f = (await financeFor(customerId))[0];
+  return f ? { name: f.name, phone: f.phone, email: f.email } : null;
+}
+
+/**
+ * `f` was used for the customer (typed on Accounts, on a PI, or picked when a PI was made): it's saved in Zoho as a contact
+ * person on the customer (designation Finance) and becomes the first of their finance people. Zoho refusing the contact
+ * doesn't lose it here: the error comes back as `zohoError`.
+ */
+export async function recordFinance(customerId: string, f: Finance, by: string): Promise<{ finance: Finance; zohoError?: string }> {
+  let contactPersonId: string | undefined, zohoError: string | undefined;
+  if (/^\d+$/.test(customerId)) {
+    try {
+      const { upsertContactPerson } = await import("./quotations");
+      const parts = f.name.trim().split(/\s+/).filter(Boolean);
+      contactPersonId = (await upsertContactPerson({ contactId: customerId, firstName: parts[0] ?? f.name, lastName: parts.slice(1).join(" "), email: f.email, phone: f.phone }, FINANCE_DESIGNATION)).id;
+    } catch (e) {
+      zohoError = e instanceof Error ? e.message : String(e);
+      console.error(`[accounts] finance contact for ${customerId}: ${zohoError}`);
+    }
+  }
+  const col = await financeCol();
+  const list = useFinance(financeList(await col.findOne({ _id: customerId })), f, by, new Date().toISOString(), contactPersonId);
+  await col.replaceOne({ _id: customerId }, { list }, { upsert: true });
+  return { finance: f, ...(zohoError ? { zohoError } : {}) };
+}
+
+export type NeedFinance = { needFinance: true; customer: string; known: Finance | null; contacts: { name: string; phone: string; email: string; designation: string }[]; error?: string };
+/**
+ * The finance person for a new PI (owner, 2 Dec: "fill silently, ask only if unknown"): the one sent with the request
+ * (picked or typed in the box), else the customer's last one when it's complete. Otherwise what the box needs: what we
+ * know so far and the customer's contact persons in Zoho to pick from.
+ */
+export async function financeForNewPi(customerId: string, customerName: string, raw: unknown): Promise<{ finance: Finance } | NeedFinance> {
+  const ask = async (error?: string): Promise<NeedFinance> => {
+    const { contactPeople } = await import("./quotations");
+    const contacts = /^\d+$/.test(customerId) ? await contactPeople(customerId).catch(() => []) : [];
+    return { needFinance: true, customer: customerName, known: await currentFinance(customerId), contacts, ...(error ? { error } : {}) };
+  };
+  if (raw) {
+    const f = piFinance(raw);
+    return "error" in f ? ask(f.error) : { finance: f };
+  }
+  const known = await currentFinance(customerId);
+  const f = known ? piFinance(known) : null;
+  return f && !("error" in f) ? { finance: f } : ask();
+}
+
+/** A customer's finance person from the Accounts page; all blank takes the current one off our list (Zoho keeps the contact). */
+export async function setFinance(customerId: string, raw: unknown, by: string): Promise<{ finance: Finance | null; earlier: Finance[]; zohoError?: string }> {
   const f = cleanFinance(raw);
   if (f && "error" in f) throw new Error(f.error);
+  if (!f?.name) { if (f) throw new Error("Type the finance person's name"); }
   const col = await financeCol();
-  if (!f) { await col.deleteOne({ _id: customerId }); return null; }
-  await col.replaceOne({ _id: customerId }, { ...f, by, at: new Date().toISOString() }, { upsert: true });
-  return f;
+  let zohoError: string | undefined;
+  if (!f) {
+    const rest = financeList(await col.findOne({ _id: customerId })).slice(1);
+    await col.replaceOne({ _id: customerId }, { list: rest }, { upsert: true });
+  } else zohoError = (await recordFinance(customerId, f, by)).zohoError;
+  const list = (await financeFor(customerId)).map(({ name, phone, email }) => ({ name, phone, email }));
+  return { finance: list[0] ?? null, earlier: list.slice(1), ...(zohoError ? { zohoError } : {}) };
 }

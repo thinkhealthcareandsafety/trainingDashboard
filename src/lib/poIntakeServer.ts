@@ -816,7 +816,7 @@ export async function makeQuote(id: string, send: boolean, me: { id: string; nam
 }
 
 /** The PI from the PO's quotation, with the PO number on it and the PO's PDF attached. */
-export async function makePi(id: string, me: { id: string; name: string }): Promise<{ number: string; poAttached: boolean; existed?: boolean }> {
+export async function makePi(id: string, me: { id: string; name: string }, finance?: unknown): Promise<{ number: string; poAttached: boolean; existed?: boolean } | import("./accounts").NeedFinance> {
   const { convertToPerforma, salespersonFor } = await import("./performa");
   const { attachPiPo } = await import("./piFiles");
   const { itemSets } = await import("./zoho");
@@ -831,6 +831,10 @@ export async function makePi(id: string, me: { id: string; name: string }): Prom
     const so = piAmong(d, sos, poKey);
     if (so) return { ...(await attachPi(d, so)), existed: true };
   }
+  // The finance person (owner, 2 Dec: required on PIs in Zoho): the customer's last one, else the box asks.
+  const { financeForNewPi, recordFinance } = await import("./accounts");
+  const fin = await financeForNewPi(d.customerId ?? "", d.customerName ?? "", finance);
+  if ("needFinance" in fin) return fin;
   // Two clicks / two people: the second waits for nothing — the PO is marked while Zoho works.
   const lock = await (await pos()).updateOne({ _id: id, pi: { $exists: false }, piBusy: { $exists: false } } as never, { $set: { piBusy: now() } } as never);
   if (!lock.modifiedCount) throw new Error("The PI is being made already. Refresh in a minute.");
@@ -838,7 +842,8 @@ export async function makePi(id: string, me: { id: string; name: string }): Prom
     if (d.quote.made) { const { setQuoteStatus } = await import("./quotations"); await setQuoteStatus(d.quote.id, "accepted").catch(() => {}); }
     const items = ((await (await kv()).findOne({ _id: "zoho_items" })) as { items?: ZItem[] } | null)?.items ?? [];
     const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
-    const draft = await convertToPerforma(d.quote.id, null, itemSets(items).training, today, await salespersonFor(me));
+    const draft = await convertToPerforma(d.quote.id, null, itemSets(items).training, today, await salespersonFor(me), fin.finance);
+    if (d.customerId) await recordFinance(d.customerId, fin.finance, me.name).catch(() => {});
     let poAttached = false;
     if (d.pdf) {
       try {

@@ -38,11 +38,11 @@ export async function POST(request: Request) {
     }
     if (typeof b?.customerId === "string") {
       if (!b.customerId.trim() || b.customerId.length > 200) return json({ error: "Unknown customer" }, 400);
-      return json({ ok: true, finance: await setFinance(b.customerId, b.finance, me.name) });
+      return json({ ok: true, ...(await setFinance(b.customerId, b.finance, me.name)) });
     }
     return json({ error: "Nothing to change" }, 400);
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Couldn't save that";
-    return json({ error: msg }, /isn't in our copy|Pick a date|yes or no|doesn't look right|Nothing to change|note/i.test(msg) ? 400 : 502);
+    return json({ error: msg }, /isn't in our copy|Pick a date|yes or no|doesn't look right|Nothing to change|note|Type the/i.test(msg) ? 400 : 502);
   }
 }
