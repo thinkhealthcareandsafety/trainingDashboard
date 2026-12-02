@@ -245,7 +245,8 @@ function Details({ c, i, error, onMark, onNote, onFinance, onGo, onClose }: {
         {row("Due date", <>{i.due ? day(i.due) : "—"}{late > 0 && <span className="ml-2 rounded-full bg-medium-bg px-2.5 py-0.5 text-[13.5px] font-semibold text-medium">{late} days late</span>}</>)}
       </dl>
       <div className="mt-3 flex flex-wrap gap-2">
-        <a className={`${btn.ghost} !h-9`} href={`/api/invoice-converter?merged=${i.id}&parts=invoice`}>Invoice PDF</a>
+        {/* Opens the invoice in the browser's PDF viewer; download from there if needed (owner, 2 Dec). */}
+        <a className={`${btn.ghost} !h-9`} href={`/api/invoice-converter?view=${i.id}&part=invoice`} target="_blank" rel="noreferrer">Preview invoice</a>
         <a className={`${btn.ghost} !h-9`} href={zohoUrl("invoice", i.id)} target="_blank" rel="noreferrer">Open in Zoho Books ↗</a>
       </div>
       <div className="mt-3 grid grid-cols-3 gap-2">

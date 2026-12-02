@@ -16,7 +16,7 @@ export const maxDuration = 60;
  *  GET                         — every customer with their invoices (PO, e-way bill, signing), Zoho Sign's connection, your signer details
  *  GET ?signed=<invoice id>    — the signed PDF (once Zoho Sign says completed)
  *  GET ?ewayPdf=<invoice id>   — Zoho's own e-way bill PDF (an e-way bill made in Zoho), read live, to open
- *  GET ?view=<invoice id>&part=po|eway — the PO or e-way bill PDF on its own, to look at
+ *  GET ?view=<invoice id>&part=invoice|po|eway — the invoice, PO or e-way bill PDF on its own, to look at
  *  GET ?merged=<invoice id>&parts=invoice,po,eway,others,pi,pifiles — those, in that order, as one PDF, unsigned (with=po,others = older form)
  *  GET ?po=<WorkDrive file>&id=<invoice> — a PO PDF found for that invoice, to look at (only one that carries its PO number)
  *  POST { action: "scanPo" }                       — read the new PDFs in the WorkDrive PO folder; { files, left, due, … } (ask again while left > 0)
@@ -146,7 +146,7 @@ export async function GET(request: Request) {
     const look = q.get("view");
     if (look) {
       const part = q.get("part");
-      if (!ID.test(look) || (part !== "po" && part !== "eway")) return json({ error: "Unknown file" }, 400);
+      if (!ID.test(look) || (part !== "invoice" && part !== "po" && part !== "eway")) return json({ error: "Unknown file" }, 400);
       const f = await partPdf(look, part);
       return new Response(Buffer.from(f.bytes), { headers: { "content-type": "application/pdf", "content-disposition": `inline; filename="${f.name.replace(/"/g, "")}"`, "cache-control": "private, no-store" } });
     }
