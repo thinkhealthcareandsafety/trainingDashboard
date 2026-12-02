@@ -129,6 +129,7 @@ export function Quotations() {
   const [loading, setLoading] = useState(false);
   const [quoting, setQuoting] = useState<{ c: Customer; fresh: boolean; fromId?: string; mode?: "copy" | "revise" } | null>(null);
   const [viewing, setViewing] = useState<{ c: Customer; id: string } | null>(null); // one quotation (owner, 11 Nov)
+  const [picking, setPicking] = useState<Customer | null>(null); // which quotation, or a new one (owner, 2 Dec)
   const [connecting, setConnecting] = useState(false);
   const [starting, setStarting] = useState(false);
   const [tick, setTick] = useState(0);
@@ -194,7 +195,7 @@ export function Quotations() {
           </thead>
           <tbody className={`divide-y divide-line ${loading ? "opacity-60" : ""}`}>
             {res?.customers.map((c) => (
-              <tr key={c.id} className={`hover:bg-surface-2/60 ${res.connected ? "cursor-pointer" : ""}`} onClick={(e) => { if (!res.connected || (e.target as Element).closest("a, button, input")) return; if (c.lastQuote?.id) setViewing({ c, id: c.lastQuote.id }); else if (!viewOnly) setQuoting({ c, fresh: false }); }}>
+              <tr key={c.id} className={`hover:bg-surface-2/60 ${res.connected ? "cursor-pointer" : ""}`} onClick={(e) => { if (!res.connected || (e.target as Element).closest("a, button, input")) return; if (c.lastQuote?.id) setPicking(c); else if (!viewOnly) setQuoting({ c, fresh: false }); }}>
                 <td className="px-4 py-2.5">
                   <div className="font-medium text-ink">{c.lastQuote?.mine && <span className="mr-1 text-[12px] text-amber-500 lg:hidden" title="You emailed this quotation" aria-label="You emailed this quotation">★</span>}{c.name}</div>
                   <div className="text-[13px] text-muted">{[c.type, c.sector].filter(Boolean).join(" · ") || "—"}</div>
@@ -208,8 +209,8 @@ export function Quotations() {
                 </td>
                 <td className="hidden px-4 py-2.5 text-ink-2 xl:table-cell">{c.lastInvoice ? <>{fmtDay(c.lastInvoice)}<div className="text-[13px] text-muted">{ago(c.lastInvoice)}</div></> : <span className="text-faint">never</span>}</td>
                 <td className="px-4 py-2.5 text-right">
-                  {viewOnly ? c.lastQuote?.id && <button className={btn.ghost} onClick={() => setViewing({ c, id: c.lastQuote!.id! })} disabled={!res.connected}>View</button>
-                    : <button className={btn.primary} onClick={() => setQuoting({ c, fresh: false })} disabled={!res.connected} title={res.connected ? `Make a quotation for ${c.name}` : "Zoho Books isn't connected for quotations yet"}>Quote</button>}
+                  {viewOnly ? c.lastQuote?.id && <button className={btn.ghost} onClick={() => setPicking(c)} disabled={!res.connected}>View</button>
+                    : <button className={btn.primary} onClick={() => (c.lastQuote?.id ? setPicking(c) : setQuoting({ c, fresh: false }))} disabled={!res.connected} title={res.connected ? `Make a quotation for ${c.name}` : "Zoho Books isn't connected for quotations yet"}>Quote</button>}
                 </td>
               </tr>
             ))}
@@ -231,6 +232,7 @@ export function Quotations() {
         </div>
       )}
       {quoting && res && createPortal(<QuotePopup customer={quoting.c} fresh={quoting.fresh} fromId={quoting.fromId} mode={quoting.mode} live={res.live} onClose={(sent) => { setQuoting(null); if (sent) setTick((t) => t + 1); }} />, document.body)}
+      {picking && <QuotePicker customer={picking} viewOnly={viewOnly} onClose={() => setPicking(null)} onOpen={(id) => { setViewing({ c: picking, id }); setPicking(null); }} onNew={() => { setQuoting({ c: picking, fresh: true }); setPicking(null); }} />}
       {viewing && <QuoteView customer={viewing.c} id={viewing.id} viewOnly={viewOnly} onClose={() => setViewing(null)} onNew={(mode) => { const c = viewing.c, id = viewing.id; setViewing(null); setQuoting(mode === "fresh" ? { c, fresh: true } : { c, fresh: false, fromId: id, mode }); }} />}
       {starting && res && createPortal(<NewQuote res={res} onPick={(c) => { setStarting(false); setQuoting({ c, fresh: true }); }} onClose={() => setStarting(false)} />, document.body)}
       {connecting && res && createPortal(<ConnectBooks scopes={res.scopes} onClose={(ok) => { setConnecting(false); if (ok) setTick((t) => t + 1); }} />, document.body)}
@@ -447,7 +449,9 @@ function QuotePopup({ customer, fresh = false, start, fromId, mode, live, onClos
   };
 
   const revising = mode === "revise" && !newInstead && detail?.last?.id === fromId;
-  const draftId = !newInstead ? (revising ? fromId : detail?.last?.draftId) : undefined;
+  // Only Edit / Revise (or the plain Quote start) saves over a draft; New quotation and Same items always make another
+  // (owner, 2 Dec: "at times i need to make multiple quotations of one person").
+  const draftId = !newInstead ? (revising ? fromId : !fresh && !fromId ? detail?.last?.draftId : undefined) : undefined;
   const filled = lines.filter((l) => l.itemId);
   const t = f && detail?.customer ? totals(lines, f, detail.customer.tax) : null;
   // Product type follows the main item until someone picks one; then the deal name follows the product type.
@@ -1810,6 +1814,46 @@ type QuoteViewData = {
   training: boolean;
   error?: string;
 };
+/**
+ * Which quotation (owner, 2 Dec: "when i click on quotation i should see a popup modal that says select your quotation to
+ * edit or make a new one … at times i need to make multiple quotations of one person"): the customer's quotations newest
+ * first, each opening its own view (edit / revise / delete there), and New quotation, which never saves over a draft.
+ */
+type PickQuote = { id: string; number: string; date: string; status: string; total: number; salesperson: string | null };
+function QuotePicker({ customer, viewOnly, onClose, onOpen, onNew }: { customer: Customer; viewOnly: boolean; onClose: () => void; onOpen: (id: string) => void; onNew: () => void }) {
+  const [list, setList] = useState<PickQuote[] | null>(null);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    fetch(`/api/quotations?quotes=${customer.id}`).then((r) => r.json()).then((j: { quotes?: PickQuote[]; error?: string }) => { if (j.quotes) setList(j.quotes); else setErr(j.error ?? "Couldn't get the quotations"); }).catch(() => setErr("Couldn't reach the server"));
+  }, [customer.id]);
+  return (
+    <Modal open onClose={onClose} title={customer.name}>
+      <div className="space-y-4">
+        <p className="text-[14.5px] text-ink-2">{viewOnly ? "Pick a quotation to open." : "Pick a quotation to open or edit, or make a new one."}</p>
+        {err ? <p className="text-[14px] text-high">{err}</p>
+          : !list ? <p className="py-6 text-center text-[14px] text-muted">Getting their quotations from Zoho…</p>
+          : !list.length ? <p className="py-6 text-center text-[14px] text-muted">No quotations yet.</p>
+          : (
+            <ul className="no-scrollbar max-h-[55vh] divide-y divide-line overflow-y-auto rounded-2xl border border-line">
+              {list.map((x) => (
+                <li key={x.id}>
+                  <button type="button" className="press flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-surface-2/60" onClick={() => onOpen(x.id)}>
+                    <span className="min-w-0">
+                      <span className="flex flex-wrap items-center gap-x-2"><b className="text-[14.5px] text-ink">{x.number}</b><StatusChip status={x.status} /></span>
+                      <span className="block text-[13px] text-muted">{fmtDay(x.date)} · {ago(x.date)}{x.salesperson ? ` · ${x.salesperson}` : ""}</span>
+                    </span>
+                    <span className="num shrink-0 text-[15px] font-semibold text-ink">{inr(x.total)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        {!viewOnly && <div className="flex justify-end"><button className={btn.primary} onClick={onNew}>+ New quotation</button></div>}
+      </div>
+    </Modal>
+  );
+}
+
 function QuoteView({ customer, id, viewOnly = false, onClose, onNew }: { customer: Customer; id: string; viewOnly?: boolean; onClose: () => void; onNew: (mode: "copy" | "revise" | "fresh") => void }) {
   const [q, setQ] = useState<QuoteViewData | null>(null);
   const [choosing, setChoosing] = useState(false);

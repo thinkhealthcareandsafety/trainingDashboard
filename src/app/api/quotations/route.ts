@@ -358,6 +358,22 @@ export async function GET(request: Request) {
       return Response.json({ description: (i.description as string) ?? "", gst: itemGst(i) ?? null, unit: (i.unit as string) || null, rate: Number(i.rate) || null, fields: itemFieldsOf(i), pictures: itemPictures(i) });
     }
 
+    // A customer's quotations, newest first (owner, 2 Dec: "select your quotation to edit or make a new one" — some
+    // customers get several at once). Read from Zoho, so a draft made a minute ago is there; deleted ones are left out.
+    const quotesOf = q.get("quotes");
+    if (quotesOf) {
+      if (!/^\d+$/.test(quotesOf)) return Response.json({ error: "Unknown customer" }, { status: 400 });
+      const [r, gone] = await Promise.all([
+        zohoGet<{ estimates?: Record<string, unknown>[] }>("/estimates", { customer_id: quotesOf, sort_column: "date", sort_order: "D", per_page: 50 }),
+        deletedIds("estimates"),
+      ]);
+      const quotes = (r.estimates ?? []).filter((e) => e.estimate_id && !gone.has(String(e.estimate_id))).map((e) => ({
+        id: String(e.estimate_id), number: String(e.estimate_number ?? ""), date: String(e.date ?? ""), status: String(e.status ?? ""),
+        total: Number(e.total) || 0, salesperson: (e.salesperson_name as string) || null,
+      }));
+      return Response.json({ quotes });
+    }
+
     // One quotation (owner, 11 Nov): its items, status, and every email that went — ours in full, Zoho's history lines.
     const viewId = q.get("view");
     if (viewId) {
