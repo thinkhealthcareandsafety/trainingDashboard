@@ -244,7 +244,7 @@ export async function tsQuotePdf(q: TsQuote, extra: { bank?: string } = {}): Pro
     ty -= 14;
   }
   hline(ty + 6, rightX, RIGHT);
-  const stampH = 112;
+  const stampH = 150; // owner, 2 Dec: "bigger"
   if (stamp) {
     const s = Math.min(stampH / stamp.height, (RIGHT - rightX - 20) / stamp.width);
     page.drawImage(stamp, { x: rightX + (RIGHT - rightX - stamp.width * s) / 2, y: ty - 4 - stamp.height * s, width: stamp.width * s, height: stamp.height * s });
