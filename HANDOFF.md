@@ -48,7 +48,45 @@ folded details, don't make people re-type what Zoho already has.
 4. Item reading from PO PDFs is best-effort (~⅔ of old POs); customer guess ignores our own name/address.
 
 **Other open items:** Vercel CPU check; card scanner needs more photos in
-`D:downloadShared Office Download FolderJasmeetcards` (fix `cardScan.ts` + a test each).
+`D:\download\Shared Office Download Folder\Jasmeet\cards` (fix `cardScan.ts` + a test each).
+
+---
+
+## Mini PC + DSC signer (side session 41, 1 Dec) — read this when the session is about the mini PC / signing
+
+_Session 41 stayed open after the handoff for the office mini PC; this is where it ended (Tue 1 Dec, evening). Same rules
+as above; never print or ask to see the token PIN or the PC's passwords._
+
+**The mini PC:** Dell OptiPlex 7040 Micro on the office network (was Ubuntu at 192.168.1.250 / .111; Windows 11 was put
+on it 1 Dec from a Rufus USB with the TPM/Secure Boot bypass — build 26300 Insider ISO the owner downloaded). It is now
+**the DSC signer PC**: the token is plugged in there, and Sumit's PC (BHAMHAPC) no longer signs (its old signer was
+stopped and its Startup shortcut removed on 1 Dec).
+
+**Signer 1.3 (working, owner: "now its working perfect"):** source `d:\Projects\Training Dashboard\dsc-signer` (local
+git only, last `2cd944a`), download zip `public/dsc-signer.zip` (pushed `65c9ea1`).
+- 1.2: PIN saved for the whole PC — `%ProgramData%\ThinkHealthDSC\pin.dat`, DPAPI LocalMachine, "m1:" prefix (old
+  per-login `%APPDATA%` file still read). save-pin.cmd writes it.
+- 1.3: with a saved PIN, `sign.ps1` builds the detached CMS itself (small DER writer, `New-SignatureWithKey`) and signs on
+  the one PIN-unlocked key handle (`Open-KeyWithPin`: CAPI KeyPassword, or CNG "SmartCardPin"). Reason: on the mini PC
+  the token goes through Windows' built-in smart card support, and SignedCms re-opened the key without the PIN →
+  the blue "Windows Security · Smart Card" PIN box. Tested here with throwaway certs (CNG + CAPI): valid, a changed PDF
+  is rejected. Without a saved PIN the old SignedCms path (token window asks) is unchanged.
+- Updating the signer on that PC: download the zip, copy the files into the folder its Startup shortcut points to
+  ("Start in" of `shell:startup` → Think Health DSC signer), **restart** (a running old copy makes the new one quit),
+  check `http://127.0.0.1:47123/status` (version, `"pin":true`). Chrome names repeat downloads "dsc-signer (1).zip".
+
+**Zia works (2 Dec):** ZIA_FLOW_URL + ZIA_FLOW_SECRET re-added on the new Vercel project (were missing since the 27 Nov
+move) + redeployed; the Zoho Flow was a Draft — Apply changes made it Live; a test on "Dashboard Testing" filled the email.
+`713617b` (local, not pushed) hides Pull from Zia when the flow is on. `c6e8d52` (local): Zia gets prices + GST and
+answers with a PRICES block (`n | qty | unit price`); the table is rebuilt from it (`ziaEmail`, `splitZiaPrices` in
+quoteEmails.ts), Zia's own name after "Warm regards," dropped, note when the table ≠ the attached PDF. Not tried live yet. Still missing on Vercel: SESSION_SECRET,
+TS_GMAIL_APP_PASSWORD. Zia only changes the email's words, never the quote's prices.
+
+**Left to do (owner said "tomorrow probably"; postponed again 2 Dec):**
+1. Auto-login on the mini PC so the signer starts when it's switched on (`netplwiz` → untick "Users must enter a user
+   name and password"; if the box is missing, turn off "only allow Windows Hello sign-in" in Sign-in options).
+2. Optional: sleep → Never when plugged in; BIOS (F2) Power Management → AC Recovery → Power On.
+3. Then a check: switch it on, wait a minute, dashboard says "Signer PC is on", sign one invoice — no PIN box.
 
 ---
 
