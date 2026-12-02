@@ -1,7 +1,7 @@
 // Quotation email templates (src/lib/quoteEmails.ts): items → topics, names filled in, templates, HTML.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { TEMPLATES, brandsOf, buildQuoteEmail, itemTable, listNames, mergeCc, signature, suggestTemplate, textToHtml, topicOf, topicsOf, splitZiaReply, ziaBrief, ziaEmailHtml, ziaPrompt } from "@/lib/quoteEmails";
+import { TEMPLATES, brandsOf, buildQuoteEmail, itemTable, listNames, mergeCc, signature, suggestTemplate, textToHtml, topicOf, topicsOf, splitZiaReply, splitZiaPrices, ziaBrief, ziaEmail, ziaEmailHtml, ziaPrompt } from "@/lib/quoteEmails";
 
 const base = { company: "Tata Motors", contact: "Mr. Rajesh Kumar", number: "QT-001234", total: 185000, expiry: "2026-12-03", salesperson: "Pranjal" };
 
@@ -124,6 +124,31 @@ test("Zia's email: the words, the table, then the sign-off and the sender's sign
   assert.match(ziaPrompt("", q), /Don't write a table/);
 });
 
+test("Zia's email: changed prices rebuild the table; Zia's own name / signature is dropped for the sender's", () => {
+  const tape = { name: "Floor Tape", qty: 1, group: null, rate: 1325, gst: 18 };
+  const q = { ...base, signer: "Ashish Dalal", total: 1563.5, lines: [tape] };
+  const reply = "Dear Sir,\n\nPlease find our revised offer.\n\nWarm regards,\nSumit A Shah\nThink Health Care and Safety\n\nPRICES\n1 | 1 | 1391.25";
+  const r = ziaEmail(reply, q);
+  assert.equal(r.changed, true);
+  assert.match(r.html, /₹1,391\.25/); // the new unit price
+  assert.match(r.html, /₹1,641\.68/); // 1391.25 × 1.18, worked out here
+  assert.doesNotMatch(r.html, /PRICES|Sumit A Shah|1,563/);
+  assert.equal(r.html.match(/Warm regards/g)?.length, 1);
+  assert.ok(r.html.indexOf("</table>") < r.html.indexOf("Warm regards,<br>Ashish Dalal"));
+  // unchanged prices, or no block at all: the quote's table as it is
+  assert.equal(ziaEmail("Hi,\n\nWarm regards,\n\nPRICES\n1 | 1 | 1325", q).changed, false);
+  assert.equal(ziaEmail("Hi,\n\nWarm regards,", q).changed, false);
+  // a quantity change, markdown and ₹ in the block
+  const two = ziaEmail("Hi,\n\nRegards,\n\n**PRICES:**\n1. | 2 | ₹1,325", q);
+  assert.equal(two.changed, true);
+  assert.match(two.html, /₹3,127/);
+  // Zia gets each line's price and GST, and is told to send the block back
+  const p = ziaPrompt("5% more", q);
+  assert.match(p, /1\. Floor Tape × 1, ₹1,325 each before GST, GST 18%/);
+  assert.match(p, /PRICES/);
+  assert.equal(splitZiaPrices("Hi\n\nWarm regards,").prices.size, 0);
+});
+
 test("no dash or hyphen in our own words, in any template or paragraph; the signature stays word for word", () => {
   const lines = [["Zoll AED Plus", "All AEDs"], ["AED Rental", "All AEDs"], ["AED Pads", "AED Pads"], ["AED Battery", "AED Batteries"], ["AED Cabinet", "AED Cabinet"], ["AED SMARTX License", "General Safety"],
     ["CPR Training", "Training Services"], ["Manikin", "Training Equipment"], ["Extinguisher", "Fire Safety"], ["Car Blanket", "Fire Blankets"], ["Burn Cream", "Medical Safety"], ["Stretcher", "Evacuation"],
@@ -165,7 +190,7 @@ test("the Zia brief carries the request, items, total and the quote number in it
   const b = ziaBrief("AED email, mention <warranty>", { ...base, lines: [{ name: "Zoll AED Plus", qty: 2, group: "All AEDs" }] });
   assert.equal(b.subject, "Zia · QT-001234 · Tata Motors");
   assert.match(b.html, /What to write: AED email, mention &lt;warranty&gt;/);
-  assert.match(b.html, /• Zoll AED Plus × 2<br>/);
+  assert.match(b.html, /1. Zoll AED Plus × 2<br>/);
   assert.match(b.html, /₹1,85,000 including GST/);
 });
 

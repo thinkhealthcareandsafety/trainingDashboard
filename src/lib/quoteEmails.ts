@@ -368,11 +368,52 @@ export function itemTable(lines: QuoteEmailLine[], total: number): string {
  * the table, then the sign-off and the sender's signature. Zia is told to end on "Warm regards,", which moves below the table.
  */
 export function ziaEmailHtml(text: string, q: QuoteEmailInput, overrides: TemplateOverrides = {}): string {
-  const t = text.trim();
-  const end = t.match(/\n+((?:warm |best |kind )?regards,?|yours sincerely,?|thank you,?|thanks,?)$/i);
-  const words = end ? t.slice(0, -end[0].length) : t;
-  const table = q.lines.length ? itemTable(q.lines, q.total) : "";
-  return `${textToHtml(words)}${table}${textToHtml(`${end?.[1] ?? "Warm regards,"}\n${quoteSignature(q, overrides)}`)}`;
+  return ziaEmail(text, q, overrides).html;
+}
+
+/**
+ * Zia's PRICES block (owner, 2 Dec: "it should update the messages and tables"): one line per item, `<n> | <qty> | <unit
+ * price before GST>`, in the quote's order. Taken off the text; a line that doesn't parse is ignored.
+ */
+export function splitZiaPrices(text: string): { text: string; prices: Map<number, { qty: number; rate: number }> } {
+  const prices = new Map<number, { qty: number; rate: number }>();
+  const m = text.match(/\n[ \t]*\**[ \t]*prices[ \t]*:?[ \t]*\**[ \t]*\n[\s\S]*$/i);
+  if (!m) return { text, prices };
+  const num = (v: string) => Number(v.replace(/[₹,\s]|rs\.?/gi, ""));
+  for (const line of m[0].split("\n")) {
+    const p = line.match(/^\s*[•*-]?\s*(\d+)\s*[.)]?\s*\|\s*([\d.,\s]+)\|\s*((?:₹|rs\.?)?\s*[\d.,\s]+)\s*$/i);
+    if (!p) continue;
+    const qty = num(p[2]), rate = num(p[3]);
+    if (Number.isFinite(qty) && qty > 0 && Number.isFinite(rate) && rate >= 0) prices.set(Number(p[1]), { qty, rate });
+  }
+  return { text: text.slice(0, m.index).trimEnd(), prices };
+}
+
+const SIGN_OFF = /^\s*\**\s*((?:warm |best |kind |with )?regards|yours (?:sincerely|faithfully|truly)|thank you|thanks|sincerely|cheers)\b[^\n]*$/i;
+
+/**
+ * The email from Zia's reply: its words, then the item table (with any prices / quantities Zia changed, totals worked out
+ * here, never Zia's sums), then the sign-off and the signature of whoever sends (owner, 2 Dec: "the signature only changes
+ * based on the salesperson"). Whatever Zia wrote from its sign-off on (a name, a company) is dropped. `changed` = the table
+ * differs from the quote, so the attached Zoho PDF still has the old prices.
+ */
+export function ziaEmail(text: string, q: QuoteEmailInput, overrides: TemplateOverrides = {}): { html: string; changed: boolean } {
+  const { text: t0, prices } = splitZiaPrices(text.trim());
+  const rows = t0.split("\n");
+  let cut = -1;
+  for (let i = rows.length - 1; i >= Math.max(0, rows.length - 8); i--) if (SIGN_OFF.test(rows[i])) { cut = i; break; }
+  const end = cut >= 0 ? rows[cut].replace(/\*/g, "").trim() : null;
+  const words = (cut >= 0 ? rows.slice(0, cut).join("\n") : t0).trim();
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const lines = q.lines.map((l, i) => {
+    const p = prices.get(i + 1);
+    return p ? { ...l, qty: p.qty, rate: r2(p.rate) } : l;
+  });
+  const changed = lines.some((l, i) => l.qty !== q.lines[i].qty || (l.rate ?? 0) !== (q.lines[i].rate ?? 0));
+  const sum = (ls: QuoteEmailLine[]) => ls.reduce((n, l) => n + lineTotal(l), 0);
+  const total = changed ? r2(q.total + sum(lines) - sum(q.lines)) : q.total; // keeps Zoho's discount / shipping / adjustment
+  const table = lines.length ? itemTable(lines, total) : "";
+  return { html: `${textToHtml(words)}${table}${textToHtml(`${end ?? "Warm regards,"}\n${quoteSignature(q, overrides)}`)}`, changed };
 }
 
 /* Zia (owner, 3 Nov): Zoho Mail's Zia writes the email — the dashboard leaves this brief as a draft in Zoho Mail. */
@@ -384,11 +425,18 @@ export function ziaBrief(request: string, q: QuoteEmailInput): { subject: string
   return { subject: ziaSubject(q), html: textToHtml(ziaPrompt(request, q, "Zia: write a quotation email from the details below. Keep only the email (delete this note).")) };
 }
 
+const ZIA_HEAD = [
+  "Write a quotation email to a customer from the details below. Reply with the email only: first line \"Subject: …\", then the email, starting with the greeting and ending with the line \"Warm regards,\". No name or signature after it, that is added automatically.",
+  "Don't write a table, a price list, or any prices, amounts or totals in the email: a table of the items with their prices and the total is added automatically.",
+  "Don't use dashes or hyphens between words or phrases: use full stops and commas.",
+  "After \"Warm regards,\" add one empty line, the word PRICES on its own line, then one line per item in the same order: item number | quantity | unit price before GST (numbers only, e.g. 1 | 2 | 1391.25). Use the prices and quantities after any change asked for in \"What to write\"; if no change was asked for, repeat them unchanged.",
+].join(" ");
+
 /**
  * The same brief as one instruction — what Zoho Flow hands to Zia (owner, 3 Nov: "it has her do it anyway without
  * needing me to open zoho mail"). Asks for the email only, so what comes back can go straight in the message box.
  */
-export function ziaPrompt(request: string, q: QuoteEmailInput, head = "Write a quotation email to a customer from the details below. Reply with the email only: first line \"Subject: …\", then the email, starting with the greeting and ending with the line \"Warm regards,\". No name or signature after it, that is added automatically. Don't write a table or a price list either: a table of the items with their prices is added automatically. Don't use dashes or hyphens between words or phrases: use full stops and commas."): string {
+export function ziaPrompt(request: string, q: QuoteEmailInput, head = ZIA_HEAD): string {
   const valid = day(q.expiry);
   return [
     head,
@@ -398,7 +446,7 @@ export function ziaPrompt(request: string, q: QuoteEmailInput, head = "Write a q
       q.contact ? `Addressed to: ${q.contact}` : "",
       `Quotation: ${q.number} (the PDF is attached separately)`,
       "Items:",
-      ...q.lines.map((l) => `• ${l.name} × ${l.qty}`),
+      ...q.lines.map((l, i) => `${i + 1}. ${l.name} × ${l.qty}${l.rate != null ? `, ${inr(l.rate)} each before GST` : ""}${l.gst != null ? `, GST ${l.gst}%` : ""}`),
       `Total: ${inr(q.total)} including GST`,
       valid ? `Valid until: ${valid}` : "",
       `From: ${q.salesperson?.trim() || "the team"}, ${COMPANY}`,

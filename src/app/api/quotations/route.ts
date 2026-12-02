@@ -544,7 +544,9 @@ async function ziaDraft(z: { request?: string; quote?: QuoteEmailInput }): Promi
   const q = z.quote;
   const s = (v: unknown, n: number) => String(v ?? "").trim().slice(0, n);
   if (!q || !/^[A-Za-z0-9/_-]{1,40}$/.test(String(q.number ?? ""))) return Response.json({ error: "Save the quotation first" }, { status: 400 });
-  const lines = (Array.isArray(q.lines) ? q.lines : []).slice(0, 100).map((l) => ({ name: s(l?.name, 300), qty: Number(l?.qty) || 1, group: null }));
+  // Prices go to Zia too (owner, 2 Dec): it sends back any it changed, and the email's table is rebuilt from them.
+  const num = (v: unknown) => (v == null || v === "" || !Number.isFinite(Number(v)) ? undefined : Number(v));
+  const lines = (Array.isArray(q.lines) ? q.lines : []).slice(0, 100).map((l) => ({ name: s(l?.name, 300), qty: Number(l?.qty) || 1, group: null, rate: num(l?.rate), gst: num(l?.gst) ?? null }));
   const quote: QuoteEmailInput = {
     company: s(q.company, 200), contact: s(q.contact, 100) || null, number: String(q.number), total: Number(q.total) || 0,
     expiry: s(q.expiry, 10) || null, salesperson: s(q.salesperson, 100) || null, lines,

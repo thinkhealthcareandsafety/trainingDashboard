@@ -13,7 +13,7 @@ import { useSession } from "@/lib/session";
 import { useLive } from "@/lib/live";
 import type { AddedPerson } from "@/lib/quotations";
 import { onItemsPage } from "@/lib/itemsPage";
-import { type QuoteEmailInput, TEMPLATES, type TemplateOverrides, type TopicId, ZIA_MAILBOX, buildQuoteEmail, isTeamEmail, mergeCc, suggestTemplate, topicsOf, ziaEmailHtml, ziaSubject } from "@/lib/quoteEmails";
+import { type QuoteEmailInput, TEMPLATES, type TemplateOverrides, type TopicId, ZIA_MAILBOX, buildQuoteEmail, isTeamEmail, mergeCc, suggestTemplate, topicsOf, ziaEmail, ziaSubject } from "@/lib/quoteEmails";
 import { buildTsEmail } from "@/lib/totalSupply";
 import { readCoordinator } from "@/lib/trainingManager";
 import { QuoteStory } from "./QuoteStory";
@@ -820,7 +820,8 @@ function EmailStep({ quote, live, customerId, onContact, known, compose, onBack,
     const j = r ? ((await r.json().catch(() => ({}))) as { subject?: string; html?: string; text?: string; error?: string; waiting?: boolean }) : { error: "Couldn't reach the server" };
     if (!quiet) setZiaBusy(false);
     // Through Zoho Flow it's just Zia's words: the item table and the sender's signature go with them. A Zoho Mail draft is the whole email.
-    const html = j.text != null ? ziaEmailHtml(j.text, compose, overrides.current) : j.html;
+    const made = j.text != null ? ziaEmail(j.text, compose, overrides.current) : null;
+    const html = made ? made.html : j.html;
     if (j.waiting || (quiet && (j.error || html == null))) return false;
     if (j.error || html == null) { setZiaMsg(j.error ?? "Nothing came back"); return false; }
     if (edited.current && !window.confirm("Replace the message you've edited?")) { setZiaMsg(draft?.ziaVia === "flow" ? "Kept your message. Send to Zia again to get Zia's version." : "Zia's email is ready — Pull from Zia to put it in."); return true; }
@@ -829,7 +830,7 @@ function EmailStep({ quote, live, customerId, onContact, known, compose, onBack,
     if (subj && subj !== ziaSubject(compose)) setSubject(subj.replace(/^Zia\s*·\s*/, ""));
     if (body.current) body.current.innerHTML = cleanHtml(html);
     edited.current = false;
-    setZiaMsg("Zia wrote it — check it before sending.");
+    setZiaMsg(made?.changed ? "Zia wrote it and changed prices in the table. The attached quotation PDF still has the old prices — check before sending." : "Zia wrote it — check it before sending.");
     return true;
   };
   const size = files.reduce((n, f) => n + f.size, 0);
