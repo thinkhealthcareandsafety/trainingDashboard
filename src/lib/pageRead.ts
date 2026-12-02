@@ -86,6 +86,26 @@ export async function readFirstPage(bytes: Uint8Array): Promise<string> {
 }
 
 /**
+ * The words on a scanned PO's first pages (owner, 2 Dec: items and payment terms are often on page 2 or 3): page 1 read
+ * fully (as readFirstPage), then pages 2…`max` read once each (and again with the shadows taken out if it reads poorly).
+ */
+export async function readPages(bytes: Uint8Array, max = 3): Promise<string> {
+  const { getDocumentProxy, renderPageAsImage } = await import("unpdf");
+  let pages = 1;
+  try { pages = (await getDocumentProxy(bytes.slice())).numPages; } catch { /* unknown: page 1 only */ }
+  const out = [await readFirstPage(bytes.slice())];
+  const w = await reader();
+  for (let n = 2; n <= Math.min(pages, max); n++) {
+    const png = new Blob([new Uint8Array(await renderPageAsImage(bytes.slice(), n, { width: WIDTH }))], { type: "image/png" });
+    const { data } = await w.recognize(png, { rotateAuto: true });
+    if (data.confidence >= 70) { out.push(data.text); continue; }
+    const img = await createImageBitmap(png);
+    try { out.push((await w.recognize(prepare(img, 0, true), { rotateAuto: true })).data.text); } finally { img.close(); }
+  }
+  return out.join("\n");
+}
+
+/**
  * The words on a photo (owner, 27 Nov: visiting cards for External Leads), read the same way in the browser: as it is,
  * turned if it reads poorly, and once more with shadows taken out. A big phone photo is drawn smaller first.
  */

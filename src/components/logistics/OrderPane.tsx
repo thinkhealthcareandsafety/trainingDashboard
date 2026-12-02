@@ -208,9 +208,10 @@ function StepForm({ step, label, po, busy, onDone }: { step: PoStep; label: stri
  * Zoho: the GST number against the customer's, prices against the picked quotation's. Little text; only what matters.
  */
 function FromPo({ po }: { po: PoView }) {
-  if (po.ai?.state === "failed") return <p className="text-[12.5px] text-muted">Couldn&apos;t read the whole PO ({po.ai.error}). Items below are from the quick reading.</p>;
   const r = po.ai?.state === "done" ? po.ai.read : undefined;
-  if (!r) return null;
+  if (!r) return po.ai?.state === "failed" ? <p className="text-[12.5px] text-muted">Couldn&apos;t read the whole PO ({po.ai.error}).</p> : null;
+  // The free pattern reading finds no buyer name; it shows what it found and stays quiet about the rest.
+  if (po.ai?.by === "patterns" && !r.buyer.gstin && !r.paymentTerms && r.total === null) return null;
   const c = po.check;
   const warn = "rounded-md bg-medium-bg px-2 py-1 text-[12.5px] text-medium";
   return (

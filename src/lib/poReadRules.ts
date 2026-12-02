@@ -17,8 +17,11 @@ export const PO_READ_SCHEMA = z.object({
 });
 export type PoRead = z.infer<typeof PO_READ_SCHEMA>;
 
-/** The PO's Claude reading on our order: waiting, done (with what was read), or failed (with why). */
-export type PoAi = { state: "due" | "done" | "failed"; at?: string; error?: string; read?: PoRead };
+/**
+ * The PO's full reading on our order: waiting for Claude, done (with what was read, and `by` whom: Claude, or the free
+ * pattern reading of its text), or failed. `error`: why Claude couldn't (the pattern reading stands in).
+ */
+export type PoAi = { state: "due" | "done" | "failed"; by?: "claude" | "patterns"; at?: string; error?: string; read?: PoRead };
 
 /** A GSTIN tidied for comparing: upper case, no spaces; "" unless it has the 15-character shape. */
 export function cleanGstin(raw: unknown): string {

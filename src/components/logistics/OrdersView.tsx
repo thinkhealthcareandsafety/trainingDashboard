@@ -95,7 +95,7 @@ export function OrdersView({ tabs, openFirst }: { tabs?: React.ReactNode; openFi
     if (!due.length) return;
     let stop = false;
     void (async () => {
-      const { readFirstPage, readPicture, stopReading } = await import("@/lib/pageRead");
+      const { readPages, readPicture, stopReading } = await import("@/lib/pageRead");
       for (const p of due) {
         if (stop || !onPage.current) break;
         read.current.add(p._id);
@@ -104,7 +104,7 @@ export function OrdersView({ tabs, openFirst }: { tabs?: React.ReactNode; openFi
           const r = await fetch(`${API}?pdf=${p._id}`);
           const type = r.headers.get("content-type") ?? "";
           const blob = await r.blob();
-          const text = await (type.startsWith("image/") ? readPicture(blob) : readFirstPage(new Uint8Array(await blob.arrayBuffer()))).catch(() => null);
+          const text = await (type.startsWith("image/") ? readPicture(blob) : readPages(new Uint8Array(await blob.arrayBuffer()))).catch(() => null);
           await post({ action: "picture", id: p._id, text });
         } catch { /* tried again next time */ }
       }

@@ -93,17 +93,42 @@ const aiStart = async (): Promise<{ ai?: PoAi }> => ((await import("./poRead")).
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
+ * Our own GST numbers (we're the supplier on every PO, so never the buyer's): the ones printed on a large share of the
+ * stored POs (the WorkDrive PO folder and the POs here), worked out again once a day.
+ */
+async function ourGstins(): Promise<string[]> {
+  const k = await kv();
+  const kept = (await k.findOne({ _id: "po_our_gstin" })) as { at?: string; list?: string[] } | null;
+  if (kept?.at && Date.now() - Date.parse(kept.at) < 24 * 3600_000) return kept.list ?? [];
+  const { oursFrom } = await import("./poPatterns");
+  const d = await db();
+  const texts = [
+    ...(await d.collection<{ _id: string; text?: string }>("poScans").find({}, { projection: { text: 1 } }).limit(600).toArray()).map((x) => String(x.text ?? "")),
+    ...(await (await pos()).find({ "source.kind": { $in: ["mail", "upload"] } }, { projection: { text: 1 } }).limit(300).toArray()).map((x) => x.text ?? ""),
+  ].filter((t) => t.replace(/\s+/g, "").length >= 300);
+  const list = oursFrom(texts);
+  await k.updateOne({ _id: "po_our_gstin" }, { $set: { at: now(), list } } as never, { upsert: true });
+  return list;
+}
+
+/**
  * Fills what the PO tells: PO number and date, the customer (unless picked), the items (picks kept). Claude's reading,
  * when there is one, comes first: its PO number / date, the customer by the GST number on the PO (else by the buyer's
  * name), and its lines with prices; the text patterns are the fallback.
  */
 async function understand(doc: Omit<PoDoc, "_id"> & { _id?: string }, from = ""): Promise<void> {
   const { poFromText } = await import("./invoiceConverterRules");
-  const r = doc.ai?.state === "done" ? doc.ai.read : undefined;
+  const customers = await customersLite();
+  // Claude's reading when there is one; else (switched off, or it failed) the free pattern reading of the text.
+  let r = doc.ai?.state === "done" && doc.ai.by !== "patterns" ? doc.ai.read : undefined;
+  if (!r && doc.ai?.state !== "due") {
+    const { patternRead } = await import("./poPatterns");
+    r = patternRead(doc.text, await ourGstins(), customers.map((c) => c.gst ?? "").filter(Boolean));
+    doc.ai = { state: "done", by: "patterns", at: now(), read: r, ...(doc.ai?.error ? { error: doc.ai.error } : {}) };
+  }
   if (!doc.poNumber) doc.poNumber = (r?.poNumber.trim() || poFromText(doc.text) || poFromFileName(doc.fileName, doc.text)).slice(0, 60);
   doc.poDate = doc.poDate ?? (r && DAY.test(r.poDate) ? r.poDate : poDateOf(doc.text));
   if (doc.customerHow !== "picked") {
-    const customers = await customersLite();
     const byGst = r ? customerByGstin(r.buyer.gstin, customers) : null;
     const c = byGst ? { id: byGst.id, name: byGst.name, how: "gst" as const } : guessCustomer(from, r ? `${r.buyer.name}\n${doc.text}` : doc.text, customers);
     if (c) Object.assign(doc, { customerId: c.id, customerName: c.name, customerHow: c.how });
@@ -663,14 +688,17 @@ export async function readPoAi(id: string, again = false): Promise<PoAi> {
   try {
     const file = d.pdf ? { bytes: new Uint8Array(d.pdf.buffer), mime: d.mime ?? "application/pdf" } : null;
     const read = await readPoWithClaude(file, file ? "" : d.text);
-    d.ai = { state: "done", at: now(), read };
+    d.ai = { state: "done", by: "claude", at: now(), read };
     if (read.poNumber.trim()) d.poNumber = read.poNumber.trim().slice(0, 60);
     if (DAY.test(read.poDate)) d.poDate = read.poDate;
     if (d.look === "due") d.look = "done";
     await understand(d, d.source.kind === "mail" ? d.source.from : "");
   } catch (e) {
-    d.ai = { state: "failed", at: now(), error: (e instanceof Error ? e.message : String(e)).slice(0, 300) };
-    console.error(`[logistics po] Claude reading ${d.fileName}: ${d.ai.error}`);
+    // Claude couldn't: the free pattern reading stands in, and why is kept.
+    const error = (e instanceof Error ? e.message : String(e)).slice(0, 300);
+    console.error(`[logistics po] Claude reading ${d.fileName}: ${error}`);
+    d.ai = { state: "failed", at: now(), error };
+    await understand(d, d.source.kind === "mail" ? d.source.from : "");
   }
   const { _id, pdf: _p, ...rest } = d; void _p;
   await (await pos()).updateOne({ _id }, { $set: rest });
