@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { guessCustomer, poDateOf, poFromFileName, poLines, qtyRate, rankQuotes, stepOf, stockNote, stockState, tidyName, waitTone, waitingDays } from "../src/lib/poIntake";
+import { cpText, guessCustomer, poDateOf, poFromFileName, poLines, qtyRate, rankQuotes, stepOf, stockNote, stockState, tidyName, waitTone, waitingDays } from "../src/lib/poIntake";
 
 // Made-up POs in the layouts seen in the PO folder (no real customer's PO goes in this public repo).
 
@@ -98,4 +98,11 @@ test("no PO number in the words: the file's number when the PO carries it", () =
   assert.equal(poFromFileName("ThinkhHealth-26273445.pdf", "Delivery Date 24/11/202626273445 Purchase Order No"), "26273445");
   assert.equal(poFromFileName("PO-00542 (2).pdf", "Order PO-00542 dated"), "PO-00542");
   assert.equal(poFromFileName("scan.pdf", "anything"), "");
+});
+
+test("courier updates in plain words (owner, 2 Dec)", () => {
+  assert.equal(cpText("ORDER_CONFIRMED,Order Has been Confirmed"), "Order has been confirmed");
+  assert.equal(cpText("IN_TRANSIT,Shipment being processed at the InTransit Hub BENGALURU MAHADEVAPURA HUB"), "Shipment being processed at the InTransit Hub BENGALURU MAHADEVAPURA HUB");
+  assert.equal(cpText("IN_TRANSIT"), "In transit");
+  assert.equal(cpText("Picked up from Pune"), "Picked up from Pune");
 });

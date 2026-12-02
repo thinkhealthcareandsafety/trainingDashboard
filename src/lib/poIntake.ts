@@ -358,6 +358,26 @@ export function shipLite(s: Record<string, unknown>): ShipLite {
   };
 }
 
+/**
+ * A courier update in plain words (owner, 2 Dec): "ORDER_CONFIRMED,Order Has been Confirmed" → "Order has been confirmed",
+ * a bare code "IN_TRANSIT" → "In transit". Shouting capitals are calmed; place names in the text are left as they are.
+ */
+export function cpText(raw: string): string {
+  const t = raw.trim();
+  const m = t.match(/^([A-Z][A-Z_]+)\s*[,:-]\s*(.+)$/);
+  if (m) return sentence(m[2]);
+  if (/^[A-Z_]+$/.test(t)) return sentence(t.replace(/_/g, " ").toLowerCase());
+  return t;
+}
+const sentence = (s: string) => {
+  const t = s.trim();
+  // "Order Has been Confirmed" (every word capitalised, no all-caps words) → "Order has been confirmed".
+  const words = t.split(/\s+/);
+  const titled = words.length > 1 && words.every((w) => /^[A-Z][a-z]*$/.test(w) || /^[a-z]+$/.test(w)) && words.filter((w) => /^[A-Z]/.test(w)).length > 1;
+  const out = titled ? words.map((w, i) => (i === 0 ? w : w.toLowerCase())).join(" ") : t;
+  return out.charAt(0).toUpperCase() + out.slice(1);
+};
+
 const BAD = /exception|fail|undeliver|return|rto|lost|damage|cancel|hold|delay|late|attempt/;
 /** Done (delivered), moving, or needs attention: a problem status, Sureship following it up, unknown tracking, or no news for 5 days. */
 export function shipState(s: ShipLite, now = Date.now()): { state: ShipState; why: string } {

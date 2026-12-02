@@ -311,7 +311,8 @@ export async function importZohoPis(force = false): Promise<number> {
   const { itemSets } = await import("./zoho");
   const from = fyStart();
   type SoRow = { id: string; row: Record<string, unknown> };
-  // Every PI of the year (a verbal order is an order too); the PO number kept when it's a real one.
+  // Every PI of the year; the PO number kept when it's a real one. A verbal one is kept too but never listed (poList), so
+  // its quote isn't "waiting for PO".
   const rows = (await (await db()).collection<SoRow>("salesDocs").find({ kind: "salesorders", "row.date": { $gte: from } }).toArray())
     .filter((r) => String(r.row.status ?? "") !== "void");
   const byNumber = await quotesByNumber(`${Number(from.slice(0, 4)) - 1}${from.slice(4)}`);
@@ -451,7 +452,9 @@ export async function poList(showHidden = false): Promise<PoView[]> {
   await joinZohoTwins().catch((e) => console.error(`[logistics po] join PIs: ${e instanceof Error ? e.message : e}`));
   await fillFromQuotes().catch((e) => console.error(`[logistics po] quote items: ${e instanceof Error ? e.message : e}`));
   const [docs, items, stock] = await Promise.all([
-    (await pos()).find(showHidden ? {} : { hidden: { $exists: false } }, { projection: { pdf: 0, text: 0 } }).sort({ createdAt: -1 }).limit(3000).toArray(),
+    // A Zoho PI on a verbal order (no real PO number) isn't shown (owner, 2 Dec: "if the PO is by verbal for any PI here,
+    // dont bring them here"). It stays in the collection, so its quote still counts as ordered (not "Waiting for PO").
+    (await pos()).find({ ...(showHidden ? {} : { hidden: { $exists: false } }), $nor: [{ "source.kind": "zoho", poNumber: "" }] }, { projection: { pdf: 0, text: 0 } }).sort({ createdAt: -1 }).limit(3000).toArray(),
     catalogFull(), onHand(),
   ]);
   const { refreshShipments } = await import("./sureship");

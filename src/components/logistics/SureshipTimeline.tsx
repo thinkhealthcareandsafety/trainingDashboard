@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { shipState, thankYouMissing, type ShipLite } from "@/lib/poIntake";
+import { cpText, shipState, thankYouMissing, type ShipLite } from "@/lib/poIntake";
 import { day, shipWhen } from "./parts";
 
 /*
@@ -48,7 +48,7 @@ function One({ s, url }: { s: ShipLite; url: string }) {
       <ol>
         <Row dot="done" title="Booked" sub={s.shippedOn ? day(s.shippedOn) : undefined}><Told at={s.notices?.booked} what="Booked" /></Row>
         {cps.length > 3 && !all && <li className="pb-2 pl-6"><button type="button" onClick={() => setAll(true)} className="text-[12.5px] font-semibold text-brand hover:underline">Show all {cps.length} courier updates</button></li>}
-        {shown.map((c, n) => <Row key={n} dot={!done && n === shown.length - 1 && !ofd ? "now" : "done"} title={c.text || c.status || "Update"} sub={[c.place, c.at ? shipWhen(c.at) : ""].filter(Boolean).join(" · ") || undefined} />)}
+        {shown.map((c, n) => <Row key={n} dot={!done && n === shown.length - 1 && !ofd ? "now" : "done"} title={cpText(c.text || c.status || "Update")} sub={[c.place, c.at ? shipWhen(c.at) : ""].filter(Boolean).join(" · ") || undefined} />)}
         <Row dot={ofd ? (done ? "done" : "now") : "todo"} title="Out for delivery">{ofd && <Told at={s.notices?.outForDelivery} what="Out-for-delivery" />}</Row>
         <Row dot={done ? "done" : "todo"} title="Delivered" sub={done && s.deliveredAt ? shipWhen(s.deliveredAt) : undefined}>
           {done && (s.notices?.delivered
