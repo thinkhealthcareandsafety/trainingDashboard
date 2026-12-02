@@ -3,11 +3,12 @@
 import { useEffect, useMemo, useState } from "react";
 import type { AccCustomer, AccInvoice, Finance, Marks } from "@/lib/accountsRules";
 import { fmtDate, fmtINR } from "@/lib/dates";
-import { btn, inputCls } from "./ui";
+import { Modal, btn, inputCls } from "./ui";
 
 /*
  * Accounts → Overdue invoices (owner, 2 Dec): a block per customer with overdue invoices, top to bottom (owner: "top to
- * bottom cards would look better"; the customer with the newest invoice first), their invoice cards side by side, newest first. Each invoice: billed and overdue amounts,
+ * bottom cards would look better"; the customer with the newest invoice first), their invoice numbers side by side, newest
+ * first; clicking one opens its details (owner: "just invoice numbers first, clicking … should open a modal"). Each invoice: billed and overdue amounts,
  * delivered / completed and when (SureShip's delivery date when it has one), submitted, emailed, expected payment date.
  * Each customer: their finance person. Saved as it's ticked / picked (api/accounts, lib/accounts.ts).
  */
@@ -22,6 +23,7 @@ export function Accounts() {
   const [res, setRes] = useState<Res | null>(null);
   const [q, setQ] = useState("");
   const [error, setError] = useState("");
+  const [open, setOpen] = useState<{ c: string; i: string } | null>(null);
   useEffect(() => {
     fetch("/api/accounts").then((r) => r.json()).then((j: Res) => setRes(j)).catch(() => setRes({ customers: [], error: "Couldn't reach the server" }));
   }, []);
@@ -29,6 +31,8 @@ export function Accounts() {
     const k = q.trim().toLowerCase();
     return (res?.customers ?? []).filter((c) => !k || c.name.toLowerCase().includes(k) || c.invoices.some((i) => i.number.toLowerCase().includes(k)) || Boolean(c.finance && `${c.finance.name} ${c.finance.email} ${c.finance.phone}`.toLowerCase().includes(k)));
   }, [res, q]);
+  const openC = open ? res?.customers.find((c) => c.id === open.c) : undefined;
+  const openI = openC?.invoices.find((i) => i.id === open?.i);
   const count = shown.reduce((n, c) => n + c.invoices.length, 0), owed = shown.reduce((n, c) => n + c.owed, 0);
 
   const patchInvoice = (customerId: string, id: string, p: Partial<AccInvoice>) =>
@@ -59,12 +63,13 @@ export function Accounts() {
       {!res ? <p className="py-10 text-center text-[14px] text-muted">Reading the invoices…</p>
         : res.error ? <p className="py-10 text-center text-[14px] text-high">{res.error}</p>
         : !shown.length ? <p className="py-10 text-center text-[14px] text-muted">{q ? "Nothing matches." : "No overdue invoices."}</p>
-        : shown.map((c) => <Customer key={c.id} c={c} onMark={(i, m) => mark(c, i, m)} onFinance={(f) => saveFinance(c, f)} />)}
+        : shown.map((c) => <Customer key={c.id} c={c} onOpen={(i) => setOpen({ c: c.id, i: i.id })} onFinance={(f) => saveFinance(c, f)} />)}
+      {openC && openI && <Details c={openC} i={openI} error={error} onMark={(m) => mark(openC, openI, m)} onClose={() => setOpen(null)} />}
     </div>
   );
 }
 
-function Customer({ c, onMark, onFinance }: { c: AccCustomer; onMark: (i: AccInvoice, m: Marks) => void; onFinance: (f: Finance) => Promise<string | null> }) {
+function Customer({ c, onOpen, onFinance }: { c: AccCustomer; onOpen: (i: AccInvoice) => void; onFinance: (f: Finance) => Promise<string | null> }) {
   return (
     <section className="rounded-2xl border border-line bg-surface p-3">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
@@ -74,8 +79,8 @@ function Customer({ c, onMark, onFinance }: { c: AccCustomer; onMark: (i: AccInv
         </div>
         <div className="w-full max-w-xs sm:w-auto"><FinanceLine f={c.finance} onSave={onFinance} /></div>
       </div>
-      <div className="mt-2 grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(15.5rem,1fr))]">
-        {c.invoices.map((i) => <Card key={i.id} i={i} onMark={(m) => onMark(i, m)} />)}
+      <div className="mt-2 grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(9.5rem,1fr))]">
+        {c.invoices.map((i) => <Chip key={i.id} i={i} onClick={() => onOpen(i)} />)}
       </div>
     </section>
   );
@@ -112,31 +117,57 @@ function FinanceLine({ f, onSave }: { f?: Finance; onSave: (f: Finance) => Promi
   );
 }
 
-function Card({ i, onMark }: { i: AccInvoice; onMark: (m: Marks) => void }) {
+/** An invoice number to click: how late it is, and a dot each for delivered, submitted and emailed. */
+function Chip({ i, onClick }: { i: AccInvoice; onClick: () => void }) {
+  const late = lateBy(i.due);
+  const dot = (on: boolean, label: string) => <span className={`size-1.5 rounded-full ${on ? "bg-low" : "bg-line-strong"}`} title={`${label}: ${on ? "yes" : "not yet"}`} />;
+  return (
+    <button type="button" onClick={onClick} className="press rounded-lg border border-line bg-surface-2/60 px-2.5 py-2 text-left hover:border-line-strong hover:bg-surface-2">
+      <span className="num block truncate text-[13.5px] font-semibold text-ink">{i.number}</span>
+      <span className="mt-0.5 flex items-center justify-between gap-2">
+        <span className={`text-[11.5px] font-semibold ${late ? "text-high" : "text-muted"}`}>{late ? `${late} d late` : day(i.date)}</span>
+        <span className="inline-flex items-center gap-1" aria-hidden>{dot(i.delivered, i.kind === "service" ? "Completed" : "Delivered")}{dot(i.submitted, "Submitted")}{dot(i.emailed, "Emailed")}</span>
+      </span>
+    </button>
+  );
+}
+
+/** One invoice's details, in a window (owner, 2 Dec): billed, paid, remaining; delivered / completed; the two questions; EPD. */
+function Details({ c, i, error, onMark, onClose }: { c: AccCustomer; i: AccInvoice; error: string; onMark: (m: Marks) => void; onClose: () => void }) {
   const late = lateBy(i.due);
   const done = i.kind === "service" ? "Completed" : "Delivered";
-  const date = `${inputCls} !h-7 !w-[8.6rem] !px-2 text-[12.5px]`;
-  const tick = (k: "submitted" | "emailed", label: string) => (
-    <label className="inline-flex cursor-pointer items-center gap-1.5"><input type="checkbox" className="accent-[var(--brand)]" checked={i[k]} onChange={(e) => onMark({ [k]: e.target.checked })} />{label}</label>
+  const date = `${inputCls} !h-9 !w-44 text-[14px]`;
+  const ask = (k: "submitted" | "emailed", question: string) => (
+    <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-line px-3 py-2.5 text-[14px] text-ink">
+      <span>{question} <span className="text-muted">Check if yes.</span></span>
+      <input type="checkbox" className="size-4 accent-[var(--brand)]" checked={i[k]} onChange={(e) => onMark({ [k]: e.target.checked })} />
+    </label>
+  );
+  const money = (label: string, v: number, tone = "text-ink") => (
+    <div className="rounded-xl bg-surface-2 px-3 py-2"><p className="text-[12px] text-muted">{label}</p><p className={`num text-[15px] font-semibold ${tone}`}>{fmtINR(v)}</p></div>
   );
   return (
-    <div className="rounded-lg border border-line bg-surface p-2.5 text-[12.5px] text-ink-2">
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="num truncate text-[13.5px] font-semibold text-ink">{i.number}</span>
-        {late > 0 && <span className="shrink-0 rounded-full bg-high-bg px-2 py-0.5 text-[11.5px] font-semibold text-high" title={`Due ${day(i.due)}`}>{late} d late</span>}
+    <Modal open onClose={onClose} title={i.number}>
+      <p className="-mt-2 text-[13px] text-muted">{c.name} · {day(i.date)}{i.due ? <> · due {day(i.due)}{late ? <b className="font-semibold text-high"> · {late} days late</b> : null}</> : null}</p>
+      <div className="mt-3 grid grid-cols-3 gap-2">
+        {money("Billed", i.total)}
+        {money("Payment done", Math.max(0, i.total - i.balance), "text-low")}
+        {money("Remaining payment", i.balance, "text-high")}
       </div>
-      <p className="text-muted">{day(i.date)}</p>
-      <div className="mt-1.5 grid grid-cols-2 gap-1">
-        <span><span className="block text-[11.5px] text-muted">Billed</span><b className="num font-semibold text-ink">{fmtINR(i.total)}</b></span>
-        <span><span className="block text-[11.5px] text-muted">Overdue</span><b className="num font-semibold text-high">{fmtINR(i.balance)}</b></span>
-      </div>
-      <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
-        <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-ink"><input type="checkbox" className="accent-[var(--brand)]" checked={i.delivered} onChange={(e) => onMark({ delivered: e.target.checked })} />{done}</label>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line px-3 py-2.5 text-[14px] text-ink">
+        <label className="inline-flex cursor-pointer items-center gap-2"><input type="checkbox" className="size-4 accent-[var(--brand)]" checked={i.delivered} onChange={(e) => onMark({ delivered: e.target.checked })} />{done}</label>
         <input type="date" className={date} value={i.doneOn ?? ""} onChange={(e) => onMark({ doneOn: e.target.value, ...(e.target.value && !i.delivered ? { delivered: true } : {}) })} aria-label={`${done} on`} title={i.fromSureship ? "Delivery date from SureShip" : `${done} on`} />
-        {i.fromSureship && <span className="text-[11.5px] text-muted">SureShip</span>}
       </div>
-      <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1">{tick("submitted", "Submitted")}{tick("emailed", "Emailed")}</div>
-      <label className="mt-1.5 flex items-center gap-2"><span className="text-muted" title="Expected payment date">EPD</span><input type="date" className={date} value={i.epd ?? ""} onChange={(e) => onMark({ epd: e.target.value })} aria-label="Expected payment date" /></label>
-    </div>
+      <div className="mt-2 space-y-2">
+        {ask("submitted", "Is the invoice submitted?")}
+        {ask("emailed", "Is the invoice emailed?")}
+      </div>
+      <label className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line px-3 py-2.5 text-[14px] text-ink">
+        <span>Expected payment date (EPD)</span>
+        <input type="date" className={date} value={i.epd ?? ""} onChange={(e) => onMark({ epd: e.target.value })} aria-label="Expected payment date" />
+      </label>
+      {error && <p className="mt-2 text-[13px] text-high">{error}</p>}
+      <p className="mt-3 text-[12px] text-muted">Saved as you change it.</p>
+    </Modal>
   );
 }
