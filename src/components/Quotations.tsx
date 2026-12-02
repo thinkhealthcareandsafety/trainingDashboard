@@ -823,7 +823,7 @@ function EmailStep({ quote, live, customerId, onContact, known, compose, onBack,
     const html = j.text != null ? ziaEmailHtml(j.text, compose, overrides.current) : j.html;
     if (j.waiting || (quiet && (j.error || html == null))) return false;
     if (j.error || html == null) { setZiaMsg(j.error ?? "Nothing came back"); return false; }
-    if (edited.current && !window.confirm("Replace the message you've edited?")) { setZiaMsg("Zia's email is ready — Pull from Zia to put it in."); return true; }
+    if (edited.current && !window.confirm("Replace the message you've edited?")) { setZiaMsg(draft?.ziaVia === "flow" ? "Kept your message. Send to Zia again to get Zia's version." : "Zia's email is ready — Pull from Zia to put it in."); return true; }
     // Zia may have written a subject; the draft's own one ("Zia · QT-… · …") isn't for the customer.
     const subj = (j.subject ?? "").trim();
     if (subj && subj !== ziaSubject(compose)) setSubject(subj.replace(/^Zia\s*·\s*/, ""));
@@ -980,9 +980,10 @@ function EmailStep({ quote, live, customerId, onContact, known, compose, onBack,
           <span className={label}>Zia</span>
           <input className={`${inputCls} !h-9 min-w-0 flex-1 basis-64 text-[14px]`} value={ziaText} onChange={(e) => setZiaText(e.target.value)} maxLength={1000}
             placeholder="Tell Zia what to write — e.g. AED email, mention training and warranty" aria-label="What Zia should write" />
-          <button className={`${btn.ghost} !h-9`} onClick={toZia} disabled={!live || ziaBusy} title={live ? `Leaves a draft in ${ZIA_MAILBOX}'s Zoho Mail` : "Only the live site writes to Zoho Mail"}>Send to Zia</button>
+          <button className={`${btn.ghost} !h-9`} onClick={toZia} disabled={!live || ziaBusy} title={!live ? "Only the live site asks Zia" : draft.ziaVia === "flow" ? "Zia writes the email and it fills in here by itself" : `Leaves a draft in ${ZIA_MAILBOX}'s Zoho Mail`}>{ziaBusy && draft.ziaVia === "flow" ? "Zia is writing…" : "Send to Zia"}</button>
+          {/* Through Zoho Flow the email fills in by itself (owner, 2 Dec: no Pull button needed); the Zoho Mail draft way still needs both. */}
           {draft.ziaVia !== "flow" && <a className={`${btn.ghost} !h-9`} href="https://mail.zoho.in/zm/#mail/folder/drafts" target="_blank" rel="noreferrer">Open Zoho Mail ↗</a>}
-          <button className={`${btn.ghost} !h-9`} onClick={() => fromZia()} disabled={ziaBusy}>{ziaBusy && draft.ziaVia === "flow" ? "Zia is writing…" : ziaBusy ? "…" : "Pull from Zia"}</button>
+          {draft.ziaVia !== "flow" && <button className={`${btn.ghost} !h-9`} onClick={() => fromZia()} disabled={ziaBusy}>{ziaBusy ? "…" : "Pull from Zia"}</button>}
           {ziaMsg && <p className="basis-full text-[13px] text-muted">{ziaMsg}</p>}
         </div>}
         <label className="block"><span className={label}>Subject</span><input className={`${inputCls} mt-1 !h-10 text-[14.5px]`} value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={300} /></label>
