@@ -112,7 +112,8 @@ test("Total Supply: the same checks; nothing goes without the Gmail password; no
     assert.match((await email({ ...tsMail, to: "" })).j.error, /To/);
     assert.match((await email({ ...tsMail, subject: "" })).j.error, /subject/);
     assert.match((await email({ ...tsMail, tsEstimateId: "abc" })).j.error, /Unknown quotation/);
-    assert.match((await email(tsMail, [new File([new Uint8Array(4 * 1024 * 1024 + 1)], "big.pdf")])).j.error, /4 MB/);
+    // Attachments are ignored: only Total Supply's own PDF goes (owner, 2 Dec), so even a big file isn't refused for size.
+    assert.doesNotMatch((await email(tsMail, [new File([new Uint8Array(4 * 1024 * 1024 + 1)], "big.pdf")])).j.error, /4 MB/);
     const off = await email(tsMail);
     assert.equal(off.s, 409);
     assert.match(off.j.error, /Gmail isn't connected/);

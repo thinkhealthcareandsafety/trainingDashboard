@@ -528,7 +528,7 @@ function QuotePopup({ customer, fresh = false, start, fromId, mode, live, onClos
               // Outside India the quote has no GST, whatever the item's rate says.
               lines: lines.filter((l) => l.itemId).map((l) => ({ name: l.name, qty: l.qty, group: byId.get(l.itemId)?.group ?? null, rate: l.rate, gst: c?.tax === "none" ? null : l.gst })),
             }}
-            onTsSent={(number, list, from) => { celebrate(from); toast({ text: `Total Supply ${number} emailed to ${list}` }); }}
+            onTsSent={(number, list, err) => toast({ text: err ? `Total Supply's quotation didn't go: ${err}` : `Total Supply ${number} also emailed to ${list}` })}
             onSent={(list, from) => { setDone((d) => d && { ...d, emailedTo: list }); setEmailing(false); celebrate(from); toast({ text: `${done.number} emailed to ${list}` }); }} />
         ) : done ? (
           // The done screen (#150 step 4): Zoho's PDF to download, and the email step.
@@ -739,7 +739,7 @@ const kb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} M
  * Zoho's template, the quote's PDF attached by Zoho; + attachments from this computer (4 MB together). Sent through
  * Zoho Books, which marks the quote Sent and keeps the email in its history. Production only.
  */
-function EmailStep({ quote, live, customerId, onContact, known, compose, onBack, onSent, onTsSent }: { quote: { estimateId: string; number: string }; live: boolean; customerId: string; onContact: (p: AddedPerson) => void; known: { email: string | null; name: string | null }[]; compose: QuoteEmailInput; onBack: () => void; onSent: (to: string, from: HTMLElement) => void; onTsSent: (number: string, to: string, from: HTMLElement) => void }) {
+function EmailStep({ quote, live, customerId, onContact, known, compose, onBack, onSent, onTsSent }: { quote: { estimateId: string; number: string }; live: boolean; customerId: string; onContact: (p: AddedPerson) => void; known: { email: string | null; name: string | null }[]; compose: QuoteEmailInput; onBack: () => void; onSent: (to: string, from: HTMLElement) => void; onTsSent: (number: string, to: string, error?: string) => void }) {
   type Draft = { from?: string | null; subject: string; body: string; fileName: string | null; maxBytes: number; to: { email: string; name: string | null; selected: boolean; phone?: string | null }[]; error?: string; ziaVia?: "flow" | "mail"; brochures?: { id: string; name: string; item: string }[] };
   const [draft, setDraft] = useState<Draft | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
@@ -772,30 +772,25 @@ function EmailStep({ quote, live, customerId, onContact, known, compose, onBack,
   const [tpl, setTpl] = useState(() => (compose.lines.length ? suggestTemplate(compose.lines) : "zoho"));
   const [skip, setSkip] = useState<TopicId[]>([]);
   const edited = useRef(false); // typed into the message — switching template asks first
-  // Total Supply quotation (owner, 5 Nov): the same items at new prices, from Total Supply's Gmail with our own PDF. `ts` set = this step shows that email.
+  // Total Supply quotation (owner, 5 Nov): the same items at new prices, from Total Supply's Gmail with our own PDF.
+  // Ticked next to Send (owner, 2 Dec: "not this or that"): `ts` set = it goes too, right after ours, to the same To
+  // (no Cc: sales@ is ours), its message from the same template with its prices.
   type TsDraft = { ready: boolean; from: string; number: string; file: string; total: number; expiry: string | null; markups: number[]; taxed: boolean; lines: { name: string; qty: number; was: number; rate: number; percent: number; gst: number }[]; error?: string };
   const [ts, setTs] = useState<TsDraft | null>(null);
   const [tsBusy, setTsBusy] = useState(false);
   const tsCompose = (d: TsDraft): QuoteEmailInput => ({ ...compose, number: d.number, total: d.total, expiry: d.expiry, salesperson: null, signer: null, lines: d.lines.map((l) => ({ name: l.name, qty: l.qty, group: compose.lines.find((x) => x.name === l.name)?.group ?? null, rate: l.rate, gst: d.taxed ? l.gst : null })) });
   /** Opens it, and Re-roll: each time the server rolls fresh percentages. */
   const openTs = async () => {
-    if (edited.current && !window.confirm("Replace the message you've edited?")) return;
     setTsBusy(true); setError("");
     const r = await fetch(`/api/quotations?ts=${quote.estimateId}`).catch(() => null);
     const j = r ? ((await r.json().catch(() => ({ error: "Couldn't read the quotation" }))) as TsDraft) : ({ error: "Couldn't reach the server" } as TsDraft);
     setTsBusy(false);
     if (j.error || !j.lines) return setError(j.error ?? "Couldn't read the quotation");
-    const t = tpl === "zoho" ? suggestTemplate(compose.lines) : tpl;
-    setTs(j); setTpl(t); fill(t, skip, j);
+    setTs(j);
   };
-  const closeTs = () => {
-    if (edited.current && !window.confirm("Leave the Total Supply email you've edited?")) return;
-    setTs(null); setError(""); fill(tpl, skip, null);
-  };
-  const fill = (t: string, s: TopicId[], d: TsDraft | null = ts) => {
+  const fill = (t: string, s: TopicId[]) => {
     if (!draft || draft.error || !body.current) return;
-    if (d) { const e = buildTsEmail(t, tsCompose(d), s, overrides.current); setSubject(e.subject); body.current.innerHTML = e.html; }
-    else if (t === "zoho") { setSubject(draft.subject); body.current.innerHTML = cleanHtml(draft.body); }
+    if (t === "zoho") { setSubject(draft.subject); body.current.innerHTML = cleanHtml(draft.body); }
     else { const e = buildQuoteEmail(t, compose, s, undefined, overrides.current); setSubject(e.subject); body.current.innerHTML = e.html; }
     edited.current = false;
   };
@@ -869,34 +864,44 @@ function EmailStep({ quote, live, customerId, onContact, known, compose, onBack,
   };
   const typeCo = (k: CoKey, v: string) => { setCoSame((s) => ({ ...s, [k]: false })); setCo((c) => ({ ...c, [k]: v })); };
   const allSame = coSame.name && coSame.phone && coSame.email;
-  const coNeeded = hasTraining && !ts;
+  const coNeeded = hasTraining;
   // The server's own check, so the reason shown is the one it would give (owner, 11 Nov: Send stayed grey, nothing said why).
   const coCheck = coNeeded ? readCoordinator(co) : null;
-  const why = coCheck && "error" in coCheck ? coCheck.error : !live ? "Only the live site sends email" : ts && !ts.ready ? "Total Supply's Gmail isn't connected yet" : !to.length && !coNeeded ? "Pick who it goes to" : !subject.trim() ? "Type a subject" : !ts && size > max ? "Attachments are over 4 MB together" : "";
+  const why = coCheck && "error" in coCheck ? coCheck.error : !live ? "Only the live site sends email" : ts && !ts.ready ? "Total Supply's Gmail isn't connected yet: untick Total Supply" : ts && !to.length ? "Tick who gets Total Supply's quotation in To" : !to.length && !coNeeded ? "Pick who it goes to" : !subject.trim() ? "Type a subject" : size > max ? "Attachments are over 4 MB together" : "";
+  const post = async (form: FormData) => {
+    const r = await fetch("/api/quotations", { method: "POST", body: form }).catch(() => null);
+    return r ? ((await r.json().catch(() => ({}))) as { ok?: boolean; error?: string; number?: string }) : { error: "Couldn't reach the server" };
+  };
   const send = async (e: React.MouseEvent<HTMLButtonElement>) => {
     const from = e.currentTarget;
     setBusy(true);
     setError("");
     const form = new FormData();
-    form.set(ts ? "tsEstimateId" : "estimateId", quote.estimateId);
-    if (ts) { form.set("markups", ts.markups.join(",")); form.set("number", ts.number); }
+    form.set("estimateId", quote.estimateId);
     form.set("to", to.join(","));
     if (coNeeded) { form.set("coName", co.name); form.set("coEmail", co.email); form.set("coPhone", co.phone); form.set("customerId", customerId); }
     form.set("cc", cc);
-    if (!ts) form.set("ccOff", ccOff.join(","));
+    form.set("ccOff", ccOff.join(","));
     form.set("subject", subject);
     form.set("body", body.current?.innerHTML ?? "");
-    if (draft?.fileName && !ts) form.set("fileName", draft.fileName);
-    // Brochures and other attachments go on the main quote only; Total Supply's carries just its own PDF (owner, 9 Nov / 2 Dec).
-    if (!ts) for (const b of draft?.brochures ?? []) if (!leaveOut.includes(b.id)) form.append("brochureDocs", b.id);
-    if (!ts) for (const f of files) form.append("attachments", f, f.name);
-    const r = await fetch("/api/quotations", { method: "POST", body: form }).catch(() => null);
-    const j = r ? ((await r.json().catch(() => ({}))) as { ok?: boolean; error?: string; number?: string }) : { error: "Couldn't reach the server" };
+    if (draft?.fileName) form.set("fileName", draft.fileName);
+    for (const b of draft?.brochures ?? []) if (!leaveOut.includes(b.id)) form.append("brochureDocs", b.id);
+    for (const f of files) form.append("attachments", f, f.name);
+    const j = await post(form);
+    if (!j.ok) { setBusy(false); return setError(j.error ?? "Couldn't send the email"); }
+    // Then Total Supply's, if ticked: only its own PDF (no brochures / attachments, owner 9 Nov / 2 Dec), no Cc.
+    let tsDone: { number: string; error?: string } | null = null;
+    if (ts) {
+      const m = buildTsEmail(tpl === "zoho" ? suggestTemplate(compose.lines) : tpl, tsCompose(ts), skip, overrides.current);
+      const f2 = new FormData();
+      f2.set("tsEstimateId", quote.estimateId); f2.set("markups", ts.markups.join(",")); f2.set("number", ts.number);
+      f2.set("to", to.join(",")); f2.set("cc", ""); f2.set("subject", m.subject); f2.set("body", m.html);
+      const j2 = await post(f2);
+      tsDone = j2.ok ? { number: j2.number ?? ts.number } : { number: ts.number, error: j2.error ?? "Couldn't send it" };
+    }
     setBusy(false);
-    if (!j.ok) return setError(j.error ?? "Couldn't send the email");
-    // Back to the main quote's email: it's still to send, or already went.
-    if (ts) { onTsSent(j.number ?? ts.number, to.join(", "), from); setTs(null); setCc(""); fill(tpl, skip, null); return; }
     onSent(coNeeded ? co.email.trim().toLowerCase() : to.join(", "), from);
+    if (tsDone) onTsSent(tsDone.number, to.join(", "), tsDone.error);
   };
   const label = "text-[12.5px] font-bold uppercase tracking-wide text-muted";
   if (!draft) return <p className="px-6 py-10 text-center text-[15px] text-muted">Getting Zoho&apos;s email for {quote.number}…</p>;
@@ -906,7 +911,6 @@ function EmailStep({ quote, live, customerId, onContact, known, compose, onBack,
   return (
     <>
       <div className="no-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4">
-        {ts && <p className="text-[14px] text-ink-2"><span className={label}>From</span> <span className="ml-1 font-semibold">Total Supply</span> <span className="text-muted">{ts.from}</span></p>}
         {/* Who: To and Cc as two tidy rows, a label on the left (owner, 2 Dec: "looks cluttered"). */}
         <div className="grid grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-x-2 gap-y-2">
           <span className={label}>To</span>
@@ -922,7 +926,7 @@ function EmailStep({ quote, live, customerId, onContact, known, compose, onBack,
           <span className={label}>Cc</span>
           {/* On every quote email (owner, 4 Nov) unless unticked. */}
           <div className="flex flex-wrap items-center gap-1.5">
-            {!ts && mergeCc(to, []).map((m) => (
+            {mergeCc(to, []).map((m) => (
               <label key={m} className={`flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[13px] ${ccOff.includes(m) ? "border-line text-muted line-through" : "border-line bg-surface-2 text-ink-2"}`} title="Copied on every quote email unless you untick it">
                 <input type="checkbox" className="accent-[var(--brand)]" checked={!ccOff.includes(m)} onChange={(e) => setCcOff((x) => (e.target.checked ? x.filter((y) => y !== m) : [...x, m]))} />
                 {m}
@@ -958,7 +962,7 @@ function EmailStep({ quote, live, customerId, onContact, known, compose, onBack,
         {ts && (
           <div className="rounded-xl border border-line p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-[14px] text-ink-2"><span className={label}>Prices</span> <span className="ml-1 font-semibold text-ink">{ts.number}</span> · total incl. GST <b className="num">{inr2(ts.total)}</b> <span className="text-muted">(only you see the percentages)</span></p>
+              <p className="text-[14px] text-ink-2"><span className={label}>Total Supply too</span> <span className="ml-1 font-semibold text-ink">{ts.number}</span> · total incl. GST <b className="num">{inr2(ts.total)}</b> <span className="text-muted">(only you see the percentages)</span></p>
               <div className="flex flex-wrap gap-2">
                 <button className={`${btn.ghost} !h-9`} onClick={openTs} disabled={tsBusy || busy}>{tsBusy ? "…" : "Re-roll prices"}</button>
                 <a className={`${btn.ghost} !h-9`} href={`/api/quotations?${new URLSearchParams({ tsPdf: quote.estimateId, m: ts.markups.join(",") })}`} target="_blank" rel="noreferrer">Preview PDF</a>
@@ -976,7 +980,8 @@ function EmailStep({ quote, live, customerId, onContact, known, compose, onBack,
                 </tbody>
               </table>
             </div>
-            {!ts.ready && <p className="mt-2 text-[13.5px] text-medium">Total Supply&apos;s Gmail isn&apos;t connected yet, so this can&apos;t be sent. You can still check the prices and the PDF.</p>}
+            <p className="mt-2 text-[13px] text-muted">Goes right after ours from {ts.from}, to the same people in To (no Cc), with the same template at these prices and only its own PDF.</p>
+            {!ts.ready && <p className="mt-1 text-[13.5px] text-medium">Total Supply&apos;s Gmail isn&apos;t connected yet, so it can&apos;t be sent. You can still check the prices and the PDF.</p>}
           </div>
         )}
         {/* What fills the message, in one toolbar (owner, 2 Dec): the template and its topic chips, then Zia. */}
@@ -984,7 +989,7 @@ function EmailStep({ quote, live, customerId, onContact, known, compose, onBack,
           <div className="flex flex-wrap items-center gap-2">
             <select className={`${inputCls} !h-8 !w-auto text-[13.5px]`} value={tpl} onChange={(e) => choose(e.target.value, skip)} aria-label="Email template">
               {TEMPLATES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
-              {!ts && <option value="zoho">Zoho&apos;s standard email</option>}
+              <option value="zoho">Zoho&apos;s standard email</option>
             </select>
             {tpl !== "zoho" && tpl !== "formal" && tpl !== "short" && topics.map((t) => {
               const on = !skip.includes(t.id);
@@ -996,7 +1001,7 @@ function EmailStep({ quote, live, customerId, onContact, known, compose, onBack,
             })}
             <a href="/templates" target="_blank" rel="noreferrer" className="ml-auto text-[12.5px] font-medium text-muted hover:text-brand hover:underline" title="Change the templates' wording (opens in a new tab, so this email stays as it is)">Edit templates</a>
           </div>
-          {!ts && <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-line pt-2">
+          <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-line pt-2">
             <span className={label}>Zia</span>
             <input className={`${inputCls} !h-8 min-w-0 flex-1 basis-64 text-[13.5px]`} value={ziaText} onChange={(e) => setZiaText(e.target.value)} maxLength={1000}
               onKeyDown={(e) => { if (e.key === "Enter" && live && !ziaBusy) { e.preventDefault(); void toZia(); } }}
@@ -1006,7 +1011,7 @@ function EmailStep({ quote, live, customerId, onContact, known, compose, onBack,
             {draft.ziaVia !== "flow" && <a className={`${btn.ghost} !h-8`} href="https://mail.zoho.in/zm/#mail/folder/drafts" target="_blank" rel="noreferrer">Open Zoho Mail ↗</a>}
             {draft.ziaVia !== "flow" && <button className={`${btn.ghost} !h-8`} onClick={() => fromZia()} disabled={ziaBusy}>{ziaBusy ? "…" : "Pull from Zia"}</button>}
             {ziaMsg && <p className="basis-full text-[13px] text-muted">{ziaMsg}</p>}
-          </div>}
+          </div>
         </div>
         <label className="block"><span className={label}>Subject</span><input className={`${inputCls} mt-1 !h-10 text-[14.5px]`} value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={300} /></label>
         <div>
@@ -1020,8 +1025,8 @@ function EmailStep({ quote, live, customerId, onContact, known, compose, onBack,
         <div>
           <span className={label}>Attachments</span>
           <div className="mt-1 flex flex-wrap items-center gap-2">
-            <span className="rounded-full bg-surface-2 px-3 py-1 text-[14px] text-ink-2" title={ts ? "Total Supply's PDF, made when it's sent" : "Zoho Books attaches the quotation's PDF itself"}>📄 {ts ? ts.file : draft.fileName ?? `${quote.number}.pdf`} <span className="text-muted">(the quotation)</span></span>
-            {!ts && (draft.brochures ?? []).map((b) => {
+            <span className="rounded-full bg-surface-2 px-3 py-1 text-[14px] text-ink-2" title="Zoho Books attaches the quotation's PDF itself">📄 {draft.fileName ?? `${quote.number}.pdf`} <span className="text-muted">(the quotation)</span></span>
+            {(draft.brochures ?? []).map((b) => {
               const on = !leaveOut.includes(b.id);
               return (
                 <label key={b.id} className={`flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-[14px] ${on ? "border-brand bg-brand-soft text-ink" : "border-line text-muted"}`} title={`${b.item}'s brochure, read from Zoho Books when it's sent`}>
@@ -1030,24 +1035,27 @@ function EmailStep({ quote, live, customerId, onContact, known, compose, onBack,
                 </label>
               );
             })}
-            {!ts && files.map((f, i) => (
+            {files.map((f, i) => (
               <span key={`${f.name}-${i}`} className="flex items-center gap-1 rounded-full bg-surface-2 py-1 pl-3 pr-1 text-[14px] text-ink-2">
                 {f.name} <span className="text-muted">{kb(f.size)}</span>
                 <button className="grid h-6 w-6 place-items-center rounded-full text-muted hover:bg-surface hover:text-high" onClick={() => setFiles((x) => x.filter((_, j) => j !== i))} aria-label={`Remove ${f.name}`}>×</button>
               </span>
             ))}
-            {!ts && <button className={`${btn.ghost} !h-8`} onClick={() => fileInput.current?.click()}>+ Add attachments</button>}
+            <button className={`${btn.ghost} !h-8`} onClick={() => fileInput.current?.click()}>+ Add attachments</button>
             <input ref={fileInput} type="file" multiple hidden onChange={(e) => { const add = [...(e.target.files ?? [])]; setFiles((x) => [...x, ...add].slice(0, 10)); e.target.value = ""; }} />
-            {!ts && files.length > 0 && <span className={`text-[13px] ${size > max ? "font-semibold text-high" : "text-muted"}`}>{kb(size)} of 4 MB</span>}
+            {files.length > 0 && <span className={`text-[13px] ${size > max ? "font-semibold text-high" : "text-muted"}`}>{kb(size)} of 4 MB</span>}
           </div>
         </div>
       </div>
       <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-6 py-4">
         {error ? <span className="mr-auto text-[14px] font-medium text-high">{error}</span> : why && !busy ? <span className="mr-auto text-[14px] text-medium">{why}</span>
-          : !ts && draft.from ? <span className="mr-auto truncate text-[13px] text-muted">From {draft.from}</span> : null}
-        {!ts && <button className={btn.quiet} onClick={openTs} disabled={tsBusy || busy} title="A second quotation for these items, from Total Supply's Gmail, each price up by a random 1–15%">{tsBusy ? "Working it out…" : "Total Supply quotation"}</button>}
-        <button className={btn.ghost} onClick={ts ? closeTs : onBack} disabled={busy}>{ts ? "Back to main quotation" : "Not now"}</button>
-        <button className={btn.primary} onClick={send} disabled={Boolean(why) || busy} title={why || (ts ? `Gmail sends it from ${ts.from}` : `Zoho Books sends it from your organisation's address`)}>{busy ? "Sending…" : ts ? "Send from Total Supply" : "Send email"}</button>
+          : draft.from ? <span className="mr-auto truncate text-[13px] text-muted">From {draft.from}</span> : null}
+        <label className={`flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-[14px] ${ts ? "border-brand bg-brand-soft text-ink" : "border-line text-ink-2"}`} title="Also send a similar quotation from Total Supply's Gmail: the same items, each price up by a random 1–15%">
+          <input type="checkbox" className="accent-[var(--brand)]" checked={Boolean(ts)} disabled={tsBusy || busy} onChange={(e) => (e.target.checked ? void openTs() : setTs(null))} />
+          {tsBusy ? "Working out prices…" : "Total Supply too"}
+        </label>
+        <button className={btn.ghost} onClick={onBack} disabled={busy}>Not now</button>
+        <button className={btn.primary} onClick={send} disabled={Boolean(why) || busy} title={why || (ts ? `Ours through Zoho Books, then Total Supply's from ${ts.from}` : `Zoho Books sends it from your organisation's address`)}>{busy ? "Sending…" : ts ? "Send both" : "Send email"}</button>
       </div>
     </>
   );
