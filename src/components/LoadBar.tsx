@@ -87,14 +87,17 @@ export function LoadBar() {
 
   if (!state.on) return null;
   const label = state.done ? "Done" : state.secs < 2 ? "Loading" : state.secs < 15 ? `Loading · ${state.secs}s` : `Still working · ${state.secs}s`;
+  // Inline colours with fallbacks: the coordinators' portal has its own stylesheet without the staff theme's names.
+  const brand = "var(--brand, var(--action, #034f72))", line = "var(--line, #d3dfe7)";
   return (
     <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 top-0 z-[9999] transition-opacity duration-300" style={{ opacity: state.done ? 0 : 1 }}>
-      <div className="h-[2px] w-full origin-left bg-brand transition-transform duration-300 ease-out" style={{ transform: `scaleX(${state.fill / 100})` }} />
-      <div className="absolute left-1/2 top-2.5 flex -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-surface/95 py-1.5 pl-2 pr-3 text-[12.5px] font-medium text-ink-2 shadow-pop backdrop-blur">
+      <div className="h-[2px] w-full origin-left transition-transform duration-300 ease-out" style={{ background: brand, transform: `scaleX(${state.fill / 100})` }} />
+      <div className="absolute left-1/2 top-2.5 flex -translate-x-1/2 items-center gap-2 rounded-full py-1.5 pl-2 pr-3 text-[12.5px] font-medium backdrop-blur"
+        style={{ border: `1px solid ${line}`, background: "color-mix(in srgb, var(--surface, #fff) 94%, transparent)", color: "var(--ink-2, #3a5263)", boxShadow: "0 8px 24px -10px rgba(0,0,0,.35)" }}>
         {state.done
-          ? <svg viewBox="0 0 16 16" className="size-3.5 text-low" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="M3.5 8.5l3 3 6-7" /></svg>
-          : <span className="size-3.5 animate-spin rounded-full border-2 border-line border-t-brand" aria-hidden />}
-        <span className="num">{label}</span>
+          ? <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="var(--low, #15803d)" strokeWidth="2" aria-hidden><path d="M3.5 8.5l3 3 6-7" /></svg>
+          : <span className="size-3.5 animate-spin rounded-full" style={{ border: `2px solid ${line}`, borderTopColor: brand }} aria-hidden />}
+        <span style={{ fontVariantNumeric: "tabular-nums" }}>{label}</span>
       </div>
     </div>
   );
