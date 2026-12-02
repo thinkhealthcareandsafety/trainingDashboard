@@ -29,6 +29,7 @@ test("e-way bills over ₹50,000; our attachment names are told apart", () => {
   assert.equal(ewayFileName("2026-01-525"), "E-way bill - 2026-01-525.pdf");
   assert.ok(isPoFile("PO - 2026-01-525.pdf") && isPoFile("Purchase Order 4470.pdf") && !isPoFile("Poster.pdf"));
   assert.ok(isEwayFile("E-way bill - 2026-01-525.pdf") && isEwayFile("eway 2323.pdf") && !isEwayFile("PO - 1.pdf"));
+  assert.ok(isEwayFile("EWB_212341482654.pdf") && isEwayFile("ewb 2123.pdf") && !isEwayFile("newbie.pdf") && !isEwayFile("Ewbank PO.pdf"));
 });
 
 test("customers newest first, their invoices newest first, and how many still miss something", () => {

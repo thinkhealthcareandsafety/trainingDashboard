@@ -30,7 +30,8 @@ export function poFileTest(po: unknown, read: string[] = []): (name: string) => 
   const parts = poKey(po).split("-").filter((p) => p.length >= 5 && (p.match(/\d/g) ?? []).length >= 4);
   return (name) => isPoFile(name) || read.includes(name) || (/\.pdf$/i.test(name) && !isEwayFile(name) && parts.some((p) => new RegExp(`(?<![A-Z0-9])${p}(?![A-Z0-9])`, "i").test(name)));
 }
-export const isEwayFile = (name: string) => /e-?way/i.test(name);
+// "EWB_212341482654.pdf" is an e-way bill too (owner, 2 Dec: it showed under Other attachments).
+export const isEwayFile = (name: string) => /e-?way|(?<![a-z])ewb(?![a-z])/i.test(name);
 /**
  * What can go into a merged PDF, in the order ticked (owner, 28 Nov: "make it check box … in the sequence they click the
  * checkboxes that sequence the merged pdf will be"): the invoice, its PO, its e-way bill, its other attachments, its PI,
