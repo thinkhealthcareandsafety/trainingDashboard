@@ -25,10 +25,30 @@ const READ_BATCH = 20; // full records read per page load; the page asks again w
 
 type SalesRow = { _id: string; kind: string; id: string; lmt?: string; date?: string; row: Record<string, unknown> };
 /** `ewayFound`: the e-way bill number read from an attached PDF (Zoho keeps its own e-way bills; this one shows here). */
-type Extras = { _id: string; lmt: string; eway: string | null; files: string[]; readAt: string; ewayFound?: string | null; /** Attachments opened and found to carry the invoice's PO number (owner, 25 Nov). */ poRead?: string[] };
+type Extras = { _id: string; lmt: string; eway: string | null; files: string[]; readAt: string; ewayFound?: string | null; /** Zoho's own e-way bill (made in Zoho), whose PDF Zoho gives: GET /ewaybills/{id}?accept=pdf. undefined = read before this was kept. */ ewayId?: string | null; /** Attachments opened and found to carry the invoice's PO number (owner, 25 Nov). */ poRead?: string[] };
 
 const sales = async () => (await db()).collection<SalesRow>("salesDocs");
 const extrasCol = async () => (await db()).collection<Extras>("invoiceExtras");
+
+/**
+ * The e-way bill was made in Zoho, so Zoho has its PDF (owner, 2 Dec: "when we bring the eway bill number, lets also bring
+ * its PDF"). Read live each time (Part B / vehicle changes show), never attached. A copy read before 2 Dec has no id kept
+ * yet: its number came from Zoho's own e-way bill, so it counts too (the id is looked up when the PDF is asked for).
+ */
+const zohoEwb = (e: Extras | undefined) => Boolean(e?.eway) && e?.ewayId !== null;
+
+/** Zoho's own e-way bill PDF for an invoice, or null when the e-way bill wasn't made in Zoho. */
+export async function zohoEwayPdf(invoiceId: string, detail?: Record<string, unknown>): Promise<{ bytes: Uint8Array; name: string } | null> {
+  const kept = await (await extrasCol()).findOne({ _id: invoiceId });
+  const d = detail ?? (kept?.ewayId ? null : await fetchDetail("invoices", invoiceId));
+  const id = kept?.ewayId || String(d?.ewaybill_id ?? "");
+  if (!/^\d+$/.test(id)) return null;
+  const { booksFile } = await import("./quotations");
+  const f = await booksFile(`/ewaybills/${id}`, { accept: "pdf" });
+  if (!/pdf/i.test(f.type)) return null;
+  const number = kept?.eway || String(d?.ewaybill_number ?? "") || invoiceId;
+  return { bytes: f.bytes, name: `E-way bill ${number}.pdf` };
+}
 
 const wantsDetail = (r: SalesRow) => needsEway(Number(r.row.total) || 0) || Boolean(r.row.has_attachment);
 
@@ -67,7 +87,7 @@ export async function converterData(): Promise<{ customers: ConvCustomer[]; pend
       const docs = (d.documents as { document_id?: string; file_name?: string }[] | undefined) ?? [];
       const files = docs.map((x) => String(x.file_name ?? "")).filter(Boolean);
       const poRead = await poByReading(r, docs);
-      const e: Extras = { _id: r.id, poRead, ewayFound: extras.get(r.id)?.ewayFound ?? null, lmt: r.lmt ?? "", eway: String(d.ewaybill_number ?? (d.eway_bill_details as { eway_bill_number?: string } | undefined)?.eway_bill_number ?? "") || null, files, readAt: new Date().toISOString() };
+      const e: Extras = { _id: r.id, poRead, ewayFound: extras.get(r.id)?.ewayFound ?? null, lmt: r.lmt ?? "", eway: String(d.ewaybill_number ?? (d.eway_bill_details as { eway_bill_number?: string } | undefined)?.eway_bill_number ?? "") || null, ewayId: String(d.ewaybill_id ?? "") || null, files, readAt: new Date().toISOString() };
       const { _id: _x, ...body } = e;
       void _x;
       await (await extrasCol()).replaceOne({ _id: r.id }, body, { upsert: true });
@@ -97,7 +117,7 @@ export async function converterData(): Promise<{ customers: ConvCustomer[]; pend
       po: po.label, poOk: po.ok, poPdf: files.some(isPo),
       others: splitAttachments(files, (n) => n, isPo).others,
       ...(files.some(isSignedFile) ? { signedPdf: files.find(isSignedFile) } : {}),
-      eway: e?.eway || String(r.row.cf_e_way_bill_number ?? "").trim() || e?.ewayFound || null, ewayZoho: Boolean(e?.eway), ewayPdf: files.some(isEwayFile), needsEway: needsEway(total),
+      eway: e?.eway || String(r.row.cf_e_way_bill_number ?? "").trim() || e?.ewayFound || null, ewayZoho: Boolean(e?.eway), ewayPdf: files.some(isEwayFile) || zohoEwb(e), ...(!files.some(isEwayFile) && zohoEwb(e) ? { ewayPdfZoho: true } : {}), needsEway: needsEway(total),
       pending,
       sign: signs.get(r.id)?.status,
     };
@@ -425,6 +445,8 @@ async function mergedFor(invoiceId: string, order: MergePart[] = ["invoice", "po
     if (part === "invoice") { invoiceAt = parts.length; parts.push({ ...(await booksFile(`/invoices/${invoiceId}`, { accept: "pdf" })), name: `Invoice ${number}.pdf` }); }
     if (part === "po" && po) parts.push(await file(po));
     if (part === "eway" && eway) parts.push(await file(eway));
+    // None attached: Zoho's own e-way bill PDF, when it was made in Zoho.
+    if (part === "eway" && !eway && d.ewaybill_id) { const z = await zohoEwayPdf(invoiceId, d); if (z) parts.push({ ...z, type: "application/pdf" }); }
     if (part === "others") for (const x of others) parts.push(await file(x));
     if (part === "pi" && pi) parts.push({ ...(await booksFile(`/salesorders/${pi.id}`, { accept: "pdf" })), name: `${pi.number}.pdf` });
     if (part === "pifiles" && pi) {

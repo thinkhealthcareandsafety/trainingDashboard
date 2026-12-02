@@ -815,7 +815,10 @@ function Row({ i, sign, onPatch: patchIds, link, pi, customer, inPi = false }: {
                 {!i.eway && <span className="shrink-0 text-[12.5px] font-semibold text-brand">Add</span>}
               </button>
             )}
-            <Pdf has={i.ewayPdf} pending={false} busy={busy === "ewayPdf"} onPick={() => { replacing.current = false; ewayFile.current?.click(); }} onReplace={() => { replacing.current = true; ewayFile.current?.click(); }} replaceTitle="Delete the e-way bill PDF in Zoho and attach a new one" />
+            {/* Made in Zoho: Zoho's own PDF, opened from Zoho (owner, 2 Dec), nothing to attach. */}
+            {i.ewayPdfZoho ? (
+              <p className="mt-1.5 flex items-center gap-2 text-[12.5px] text-ink-2"><Mark ok small />PDF from Zoho <a href={`/api/invoice-converter?ewayPdf=${i.id}`} target="_blank" rel="noreferrer" className="rounded px-1 font-semibold text-brand hover:bg-brand-soft" title="Zoho's e-way bill PDF, read now (goes into the merged PDF too)">Open</a></p>
+            ) : <Pdf has={i.ewayPdf} pending={false} busy={busy === "ewayPdf"} onPick={() => { replacing.current = false; ewayFile.current?.click(); }} onReplace={() => { replacing.current = true; ewayFile.current?.click(); }} replaceTitle="Delete the e-way bill PDF in Zoho and attach a new one" />}
           </>
         )}
         <input ref={ewayFile} type="file" accept="application/pdf,.pdf" className="hidden" onChange={(e) => { attach("eway", e.target.files?.[0]); e.target.value = ""; }} />

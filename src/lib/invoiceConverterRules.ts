@@ -142,6 +142,8 @@ export type ConvInvoice = {
   /** Other attachments on the invoice (not its PO or e-way bill), by name (owner, 27 Nov). */
   others?: string[];
   eway: string | null; ewayPdf: boolean; needsEway: boolean;
+  /** The e-way bill PDF is Zoho's own (made in Zoho), read from Zoho when opened or merged, not attached (owner, 2 Dec). */
+  ewayPdfZoho?: boolean;
   /** The e-way bill number is Zoho's own (made in Zoho); otherwise it was typed or read here and can be changed here. */
   ewayZoho: boolean;
   /** The e-way bill / attachments not read from Zoho yet (filled in a few at a time). */
