@@ -769,7 +769,9 @@ function Board({ member, onSignOut, initialQuery, initialOpen, only, tabs }: { m
   // filter is set aside, not cleared, so turning it off brings the board back as it was.
   const [overdueOnly, setOverdueOnly] = useState(false);
   const overdueMode = salesMode && overdueOnly;
-  const shownStages = overdueMode ? stages.filter((s) => s.key === "s_invoice") : stages;
+  // The board keeps all its columns in Overdue mode (owner, 2 Dec: "should look normal, only shows overdue cards"): the
+  // overdue invoices sit in Invoice sent, the other columns are empty.
+  const shownStages = stages;
   const [showDeleted, setShowDeleted] = useState(false);
   // Logistics: "Unhide cards" shows the AED cards Arti hid, so one can be opened and brought back.
   const [showHidden, setShowHidden] = useState(false);
@@ -980,8 +982,8 @@ function Board({ member, onSignOut, initialQuery, initialOpen, only, tabs }: { m
             {sync?.error && <span className="text-high">Zoho sync issue: {sync.error}</span>}
             {only && isAdmin(member) && <ClearLogs member={member} boardName={BOARD_LABEL[boardKind]} cards={(aedMode ? aedBoard?.cards : fulfilMode ? fulBoard?.cards : logiMode ? logiBoard?.cards : salesMode ? salesBoard?.cards : undefined) ?? board.cards} />}
             <span className="inline-flex items-center gap-1">
-              <SlideButton dir="left" disabled={overdueMode || offset === 0} onClick={() => move(-1)} />
-              <SlideButton dir="right" disabled={overdueMode || offset >= maxOffset} onClick={() => move(1)} />
+              <SlideButton dir="left" disabled={offset === 0} onClick={() => move(-1)} />
+              <SlideButton dir="right" disabled={offset >= maxOffset} onClick={() => move(1)} />
             </span>
             {allowed.length > 1 && (
               <span className="no-scrollbar inline-flex min-w-0 items-center gap-1.5 overflow-x-auto">
@@ -998,11 +1000,11 @@ function Board({ member, onSignOut, initialQuery, initialOpen, only, tabs }: { m
               className="grid grid-flow-col gap-2 transition-transform duration-300 ease-out motion-reduce:transition-none"
               style={{
                 gridAutoColumns: `calc((100% - ${perView - 1} * ${GAP_PX}px) / ${perView})`,
-                transform: `translateX(calc(-${overdueMode ? 0 : offset} * ((100% - ${perView - 1} * ${GAP_PX}px) / ${perView} + ${GAP_PX}px)))`,
+                transform: `translateX(calc(-${offset} * ((100% - ${perView - 1} * ${GAP_PX}px) / ${perView} + ${GAP_PX}px)))`,
               }}
             >
               {shownStages.map((s, i) => (
-                <div key={s.key} className="grid min-w-0" inert={!overdueMode && (i < offset || i >= offset + perView)}>
+                <div key={s.key} className="grid min-w-0" inert={i < offset || i >= offset + perView}>
                   <Column stage={s} cards={byStage[s.key]} onOpen={openCard} onAdd={s.key === "potential" && data ? () => setAdding(true) : undefined} loading={loading && !sync} filtered={Boolean(dateFilter) && !overdueMode} />
                 </div>
               ))}
