@@ -1,6 +1,6 @@
 import { signedInMember, unauthorized } from "@/lib/auth";
 import { canConvertInvoices } from "@/lib/roles";
-import { accountsBoard, markInvoice, setFinance } from "@/lib/accounts";
+import { accountsBoard, addNote, markInvoice, setFinance } from "@/lib/accounts";
 
 export const dynamic = "force-dynamic";
 
@@ -8,6 +8,7 @@ export const dynamic = "force-dynamic";
  * Accounts → Overdue invoices (owner, 2 Dec). Same people as the Invoice Converter.
  *  GET                                       — { customers: [...] } (lib/accounts.ts)
  *  POST { invoiceId, marks: { delivered?, doneOn?, submitted?, emailed?, epd? } } — marks an invoice ("" clears a date)
+ *  POST { invoiceId, note }                                                      — adds a note (who and when kept) → { notes }
  *  POST { customerId, finance: { name, phone, email } }                          — the customer's finance person
  */
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "private, no-store" } });
@@ -28,10 +29,11 @@ export async function POST(request: Request) {
   const me = await signedInMember(request);
   if (!me) return unauthorized();
   if (!canConvertInvoices(me)) return json({ error: "Not for your account" }, 403);
-  const b = (await request.json().catch(() => null)) as { invoiceId?: unknown; marks?: unknown; customerId?: unknown; finance?: unknown } | null;
+  const b = (await request.json().catch(() => null)) as { invoiceId?: unknown; marks?: unknown; note?: unknown; customerId?: unknown; finance?: unknown } | null;
   try {
     if (typeof b?.invoiceId === "string") {
       if (!ID.test(b.invoiceId)) return json({ error: "Unknown invoice" }, 400);
+      if (b.note !== undefined) return json({ ok: true, notes: await addNote(b.invoiceId, b.note, me.name) });
       return json({ ok: true, marks: await markInvoice(b.invoiceId, b.marks, me.name) });
     }
     if (typeof b?.customerId === "string") {
@@ -41,6 +43,6 @@ export async function POST(request: Request) {
     return json({ error: "Nothing to change" }, 400);
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Couldn't save that";
-    return json({ error: msg }, /isn't in our copy|Pick a date|yes or no|doesn't look right|Nothing to change/.test(msg) ? 400 : 502);
+    return json({ error: msg }, /isn't in our copy|Pick a date|yes or no|doesn't look right|Nothing to change|note/i.test(msg) ? 400 : 502);
   }
 }

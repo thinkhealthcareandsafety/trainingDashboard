@@ -5,6 +5,8 @@
  */
 
 export type Finance = { name: string; phone: string; email: string };
+export type Note = { text: string; by: string; at: string };
+export type SortKey = "newest" | "due" | "late";
 /** What we mark on an invoice here (kept in MongoDB `accountsInvoices`, never in Zoho). */
 export type Marks = { delivered?: boolean; doneOn?: string; submitted?: boolean; emailed?: boolean; epd?: string };
 
@@ -16,6 +18,8 @@ export type AccInvoice = {
   /** The date came from SureShip (its delivery), not typed here. */
   fromSureship?: boolean;
   submitted: boolean; emailed: boolean; epd?: string;
+  /** Notes on chasing it (owner, 2 Dec), oldest first: what was said, who wrote it, when. */
+  notes?: Note[];
 };
 export type AccCustomer = { id: string; name: string; billed: number; owed: number; latest: string; finance?: Finance; invoices: AccInvoice[] };
 
@@ -41,6 +45,24 @@ export function groupByCustomer(list: (AccInvoice & { customerId: string; custom
   const out = [...by.values()];
   for (const c of out) c.invoices.sort((a, b) => b.date.localeCompare(a.date) || b.number.localeCompare(a.number));
   return out.sort((a, b) => b.latest.localeCompare(a.latest) || a.name.localeCompare(b.name));
+}
+
+/**
+ * The customers in the order picked (owner, 2 Dec: "let me switch"): newest invoice first (as grouped), the most owed
+ * first, or the one with the oldest due date first.
+ */
+export function sortCustomers(list: AccCustomer[], by: SortKey): AccCustomer[] {
+  if (by === "newest") return list;
+  const oldestDue = (c: AccCustomer) => c.invoices.reduce((m, i) => (i.due && (!m || i.due < m) ? i.due : m), "");
+  return [...list].sort((a, b) => (by === "due" ? b.owed - a.owed : (oldestDue(a) || "9999").localeCompare(oldestDue(b) || "9999")) || a.name.localeCompare(b.name));
+}
+
+/** A note typed in: 1–1000 characters once trimmed. */
+export function cleanNote(raw: unknown): string | { error: string } {
+  const t = String(raw ?? "").trim();
+  if (!t) return { error: "Type a note" };
+  if (t.length > 1000) return { error: "That note is too long (1000 characters at most)" };
+  return t;
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;

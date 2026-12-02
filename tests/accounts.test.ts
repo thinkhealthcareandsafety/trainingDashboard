@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { type AccInvoice, cleanFinance, cleanMarks, groupByCustomer, isOverdue } from "@/lib/accountsRules";
+import { type AccInvoice, cleanFinance, cleanMarks, cleanNote, groupByCustomer, isOverdue, sortCustomers } from "@/lib/accountsRules";
 
 // Made-up data only (the repo is public).
 const inv = (customerId: string, number: string, date: string, total: number, balance: number): AccInvoice & { customerId: string; customerName: string } => ({
@@ -38,4 +38,21 @@ test("finance person: checked phone and email; all blank removes it", () => {
   assert.equal(cleanFinance({ name: "", phone: "", email: "" }), null);
   assert.ok("error" in (cleanFinance({ name: "A", email: "not-an-email" }) as object));
   assert.ok("error" in (cleanFinance({ name: "A", phone: "abc" }) as object));
+});
+
+test("notes: trimmed; blank or over 1000 characters refused", () => {
+  assert.equal(cleanNote("  Spoke to them, paying Friday  "), "Spoke to them, paying Friday");
+  assert.ok(typeof cleanNote("   ") !== "string");
+  assert.ok(typeof cleanNote("x".repeat(1001)) !== "string");
+});
+
+test("sort: newest as grouped, biggest due first, or oldest due date first", () => {
+  const list = groupByCustomer([
+    { ...inv("a", "INV-1", "2026-11-25", 100, 100), due: "2026-11-26" },
+    { ...inv("b", "INV-2", "2026-11-01", 900, 900), due: "2026-11-15" },
+    { ...inv("c", "INV-3", "2026-05-01", 300, 300), due: "2026-05-10" },
+  ], new Map());
+  assert.deepEqual(sortCustomers(list, "newest").map((c) => c.id), ["a", "b", "c"]);
+  assert.deepEqual(sortCustomers(list, "due").map((c) => c.id), ["b", "c", "a"]);
+  assert.deepEqual(sortCustomers(list, "late").map((c) => c.id), ["c", "b", "a"]);
 });
