@@ -282,6 +282,23 @@ export async function GET(request: Request) {
       return Response.json({ ...common, connected: true, canCreate: info.canCreate, entries: await workdriveFolder(path) });
     }
 
+    // The Total Supply page (owner, 2 Dec: "any quotations that we select total supply with, we drag it here for records"):
+    // every Total Supply quotation made, newest first; `tsRecordPdf` makes its PDF again from our quote + the saved percentages.
+    if (q.has("tsList")) {
+      const rows = await (await db()).collection<TsRecord>("totalSupplyQuotes").find({}).sort({ at: -1 }).limit(500).toArray();
+      return Response.json({ ready: tsMailOn(), from: TS.sender, quotes: rows.map((r) => ({ number: r._id, at: r.at, mainNumber: r.mainNumber, estimateId: r.estimateId, customerName: r.customerName, to: r.to, cc: r.cc, by: r.by, total: r.total, lines: r.lines })) });
+    }
+    const recNo = q.get("tsRecordPdf");
+    if (recNo) {
+      const r = await (await db()).collection<TsRecord>("totalSupplyQuotes").findOne({ _id: recNo });
+      if (!r) return Response.json({ error: "No such Total Supply quotation" }, { status: 404 });
+      const e = await readEstimate(r.estimateId);
+      const m = parseMarkups(r.lines.map((l) => l.percent).join(","), e.line_items?.length ?? 0);
+      if (!m) return Response.json({ error: `${r.mainNumber} has changed since, so this PDF can't be made again exactly` }, { status: 409 });
+      const day = new Date(Date.parse(r.at) + 5.5 * 3600_000).toISOString().slice(0, 10);
+      return new Response(Buffer.from(await tsQuotePdf(buildTsQuote(e, m, r._id, day))), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${r._id}.pdf"`, "Cache-Control": "private, no-store" } });
+    }
+
     // Total Supply quotation (owner, 5 Nov): the prices to show in the email step, and the PDF to look at. Nothing is saved or numbered yet.
     const tsId = q.get("ts") ?? q.get("tsPdf");
     if (tsId) {
@@ -815,6 +832,8 @@ async function quoteBrochures(estimateId: string): Promise<{ id: string; name: s
   return [...out.values()];
 }
 
+/** One Total Supply quotation as kept when it was sent (`totalSupplyQuotes`, _id = its number). */
+type TsRecord = { _id: string; estimateId: string; mainNumber: string; customerId?: string; customerName: string; to: string[]; cc: string[]; by: string; byId?: string; at: string; total: number; lines: { name: string; qty: number; was: number; rate: number; percent: number }[] };
 const readEstimate = async (id: string): Promise<ZEstimate> => (await zohoGet<{ estimate?: ZEstimate }>(`/estimates/${id}`)).estimate ?? {};
 const TS_COUNTER = "ts_quote_no"; // one running number, never reset (owner, 5 Nov)
 const tsCounter = async () => (await (await db()).collection<{ _id: string; n?: number }>("kv").findOne({ _id: TS_COUNTER }))?.n ?? 0;

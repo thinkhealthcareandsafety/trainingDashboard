@@ -14,5 +14,6 @@ export const APP_ICONS: Record<AppIcon, React.ReactNode> = {
   converter: <path d="M5 2.5h7l3 3v12H5zM12 2.5v3h3M7.5 12l2 2 3.5-4" />,
   logistics: <path d="M2 5.5h9v8H2zM11 8.5h3.5l2.5 2.5v2.5h-6zM5 16a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM14 16a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z" />,
   sheet: <path d="M3 4.5h8v11H3zM3 8h8M3 11.5h8M6.5 4.5v11M13 10h4M15 8l2 2-2 2" />,
+  totalsupply: <path d="M5 3.5h6l3 3v4M11 3.5v3h3M5 3.5v13h5M7.5 9.5h3M7.5 12.5h2M13.5 12.5v4M11.5 14.5h4" />,
   leads: <><circle cx="8" cy="7" r="3" /><path d="M2.5 16.5c.6-3 2.8-4.5 5.5-4.5s4.9 1.5 5.5 4.5M15.5 5v5M13 7.5h5" /></>,
 };
