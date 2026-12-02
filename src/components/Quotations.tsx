@@ -1814,6 +1814,16 @@ function QuoteView({ customer, id, viewOnly = false, onClose, onNew }: { custome
   const [q, setQ] = useState<QuoteViewData | null>(null);
   const [choosing, setChoosing] = useState(false);
   const [mail, setMail] = useState(false); // Shikha's Check mail (owner, 30 Nov)
+  // Delete in Zoho and here (owner, 2 Dec): asks first, then the quote is gone everywhere.
+  const [del, setDel] = useState<"ask" | "busy" | null>(null);
+  const [delErr, setDelErr] = useState("");
+  const deleteIt = async () => {
+    setDel("busy"); setDelErr("");
+    const r = await fetch("/api/quotations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ deleteQuote: id }) }).catch(() => null);
+    const j = r ? ((await r.json().catch(() => ({}))) as { ok?: boolean; error?: string }) : { error: "Couldn't reach the server" };
+    if (j.ok) { setDel(null); onClose(); return; }
+    setDel("ask"); setDelErr(j.error ?? "Couldn't delete it");
+  };
   const loadView = () => fetch(`/api/quotations?view=${id}`).then((r) => r.json()).then((j: QuoteViewData & { gone?: boolean }) => setQ((had) => (j.gone ? j : had && !had.error && j.error ? had : j))).catch(() => setQ((had) => had ?? ({ error: "Couldn't reach the server" } as QuoteViewData)));
   useEffect(() => { loadView(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   useLive(loadView, ["work", "zoho"]); // live refresh (owner, 13 Nov): sent / accepted / converted shows as it happens
@@ -1884,8 +1894,19 @@ function QuoteView({ customer, id, viewOnly = false, onClose, onNew }: { custome
             <a className={btn.ghost} href={q.url} target="_blank" rel="noreferrer">Open in Zoho Books</a>
             {q.emails.some((m) => m.mine) && <button className={btn.ghost} onClick={() => setMail(true)}>Check mail</button>}
             {draft && !viewOnly && <button className={btn.ghost} onClick={() => onNew("revise")}>Edit draft and email…</button>}
+            {!viewOnly && <button className={btn.danger} onClick={() => { setDelErr(""); setDel("ask"); }}>Delete</button>}
             {!viewOnly && <button className={`${btn.primary} ml-auto`} onClick={() => setChoosing(true)}>New quotation for this customer</button>}
           </div>
+          <Modal open={del !== null} onClose={() => del !== "busy" && setDel(null)} title={`Delete ${q.number}?`}>
+            <div className="space-y-4 text-[14.5px]">
+              <p className="text-ink-2">It&apos;s deleted in Zoho Books and from the dashboard. This can&apos;t be undone.{q.training && " It's a training quote, so it also leaves the coordinator's portal."}</p>
+              {delErr && <p className="text-high">{delErr}</p>}
+              <div className="flex justify-end gap-2">
+                <button className={btn.ghost} onClick={() => setDel(null)} disabled={del === "busy"}>Keep it</button>
+                <button className={`${btn.ghost} !text-high`} onClick={deleteIt} disabled={del === "busy"}>{del === "busy" ? "Deleting…" : "Delete quotation"}</button>
+              </div>
+            </div>
+          </Modal>
           {/* Check mail (owner, 30 Nov): the emails Shikha sent on this quotation, as they went. */}
           <Modal open={mail} onClose={() => setMail(false)} title={`Your email${q.emails.filter((m) => m.mine).length > 1 ? "s" : ""} for ${q.number}`} size="xl">
             <div className="space-y-4">

@@ -9,7 +9,7 @@ import { copyTables } from "@/lib/analytics/source";
 import { day, demandByItem, money, nameKey, onHandByItem } from "@/lib/analytics/build";
 import { type ZItem, brochureIdOf, estimatePdf, itemGst, itemImage, itemSets, zohoGet } from "@/lib/zoho";
 import { GSTIN_RE, fromGstin } from "@/lib/gstin";
-import { CUSTOMER_FIELDS, EMAIL_MAX_BYTES, INDIA_STATES, type NewCustomer, QUOTE_FIELDS, QUOTE_SCOPES, type QuoteDetails, type QuoteLine, addContactPerson, upsertCoordinator, brochurePdf, removeBrochure, connectQuotes, editItem, uploadBrochure, uploadPicture, createCustomer, createQuote, emailQuote, quotesInfo, updateQuote } from "@/lib/quotations";
+import { CUSTOMER_FIELDS, EMAIL_MAX_BYTES, INDIA_STATES, type NewCustomer, QUOTE_FIELDS, QUOTE_SCOPES, type QuoteDetails, type QuoteLine, addContactPerson, upsertCoordinator, brochurePdf, removeBrochure, connectQuotes, editItem, uploadBrochure, uploadPicture, createCustomer, createQuote, emailQuote, quotesInfo, updateQuote, booksApi } from "@/lib/quotations";
 import type { ZohoLead } from "@/lib/types";
 import { makeCustomer } from "@/lib/newCustomer";
 import { findDraft, saveDraft } from "@/lib/zohoMail";
@@ -486,7 +486,7 @@ async function handlePOST(request: Request) {
     if (!canQuote(me)) return refused();
     return form?.get("tsEstimateId") ? sendTotalSupply(form, me) : sendEmail(form, me.name);
   }
-  const body = (await request.json().catch(() => ({}))) as { customerId?: string; contactPersonIds?: string[]; lines?: QuoteLine[]; details?: Partial<QuoteDetails>; send?: boolean; again?: boolean; newCustomer?: Partial<NewCustomer>; removeBrochure?: string; estimateId?: string; revise?: boolean; zia?: { request?: string; quote?: QuoteEmailInput }; addEmail?: { customerId?: string; firstName?: string; lastName?: string; email?: string }; editItem?: { id?: string; fields?: Partial<Record<keyof ItemFields, unknown>> }; wdPick?: { itemId?: string; path?: string; fileId?: string } };
+  const body = (await request.json().catch(() => ({}))) as { customerId?: string; contactPersonIds?: string[]; lines?: QuoteLine[]; details?: Partial<QuoteDetails>; send?: boolean; again?: boolean; newCustomer?: Partial<NewCustomer>; removeBrochure?: string; estimateId?: string; revise?: boolean; zia?: { request?: string; quote?: QuoteEmailInput }; deleteQuote?: string; addEmail?: { customerId?: string; firstName?: string; lastName?: string; email?: string }; editItem?: { id?: string; fields?: Partial<Record<keyof ItemFields, unknown>> }; wdPick?: { itemId?: string; path?: string; fileId?: string } };
   if (body.wdPick) return pickFromWorkdrive(body.wdPick, me);
   if (body.editItem) return saveItem(body.editItem, me);
   if (body.removeBrochure !== undefined) return dropBrochure(String(body.removeBrochure), me);
@@ -494,6 +494,7 @@ async function handlePOST(request: Request) {
   if (body.newCustomer) return newCustomer(body.newCustomer);
   if (body.addEmail) return addEmail(body.addEmail, me.name);
   if (body.zia) return ziaDraft(body.zia);
+  if (body.deleteQuote !== undefined) return deleteQuote(String(body.deleteQuote), me.name);
   const customerId = String(body.customerId ?? "");
   const send = body.send !== false;
   const lines = (body.lines ?? []).filter((l) => l && /^\d+$/.test(String(l.itemId)));
@@ -537,6 +538,24 @@ async function handlePOST(request: Request) {
     console.error("[quotations] create failed:", e);
     return Response.json({ error: e instanceof Error ? e.message : "Couldn't create the quotation" }, { status: 502 });
   }
+}
+
+/**
+ * Deletes a quotation in Zoho Books and here (owner, 2 Dec: "need option to delete quote from here and zoho"). Then the same
+ * as a quote deleted in Zoho itself: out of our copies, off the lists, and a training on the portal leaves it. Zoho refuses
+ * a quote it won't delete (e.g. already converted) and that message is shown.
+ */
+async function deleteQuote(id: string, by: string): Promise<Response> {
+  if (!/^\d+$/.test(id)) return Response.json({ error: "Unknown quotation" }, { status: 400 });
+  try {
+    await booksApi("DELETE", `/estimates/${id}`);
+  } catch (e) {
+    if (!goneInZoho(e)) return Response.json({ error: e instanceof Error ? e.message : "Zoho didn't delete it" }, { status: 502 });
+  }
+  console.log(`[quotations] estimate ${id} deleted by ${by}`);
+  await forgetZohoDoc("estimates", id);
+  await docsGone("estimates", [id], true);
+  return Response.json({ ok: true });
 }
 
 /** Zia (owner, 3 Nov): leaves the brief as a draft in Zoho Mail for Zia to write the email from. Checked and trimmed. */
