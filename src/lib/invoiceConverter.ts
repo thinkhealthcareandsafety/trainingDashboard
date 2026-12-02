@@ -479,6 +479,12 @@ export async function mergeAttachments(invoiceId: string): Promise<{ attachments
   return { attachments: attachmentChoices(own, fromPi) };
 }
 
+/** One part on its own, to look at (owner, 2 Dec: "options to preview them when I click"): the PO or e-way bill PDF. */
+export async function partPdf(invoiceId: string, part: "po" | "eway"): Promise<{ bytes: Uint8Array; name: string }> {
+  const { merged, names, number } = await mergedFor(invoiceId, [part]);
+  return { bytes: merged.bytes, name: names[0] ?? `${part === "po" ? "PO" : "E-way bill"} - ${number}.pdf` };
+}
+
 /** The merged PDF to download or sign, its parts in `order` (none = invoice → PO → e-way bill). */
 export async function mergedInvoicePdf(invoiceId: string, order?: MergePart[]): Promise<{ bytes: Uint8Array; name: string; skipped: string[]; number: string; spot: { page: number; x: number; y: number; w: number; h: number } }> {
   const { dscSpot, findBankLine, findSignLabel } = await import("./pdfMerge");

@@ -632,10 +632,10 @@ function Linked({ pi, invoices, sign, onPatch, customer }: { pi: string; invoice
 }
 
 /** The PDF line under a number: attached (tick) with Replace (owner, 23 Nov), or Attach. */
-function Pdf({ has, pending, busy, onPick, onReplace, replaceTitle }: { has: boolean; pending: boolean; busy: boolean; onPick: () => void; onReplace: () => void; replaceTitle: string }) {
+function Pdf({ has, pending, busy, onPick, onReplace, replaceTitle, view }: { has: boolean; pending: boolean; busy: boolean; onPick: () => void; onReplace: () => void; replaceTitle: string; /** Opens the attached PDF to look at (owner, 2 Dec). */ view?: string }) {
   if (pending) return <p className="mt-0.5 text-[12.5px] text-faint">PDF: reading…</p>;
   return has ? (
-    <p className="mt-1.5 flex items-center gap-2 text-[12.5px] text-ink-2"><Mark ok small />PDF attached <button type="button" className="rounded px-1 font-semibold text-brand hover:bg-brand-soft disabled:opacity-50" disabled={busy} onClick={onReplace} title={replaceTitle}>{busy ? <Busy text="Replacing in Zoho…" /> : "Replace"}</button></p>
+    <p className="mt-1.5 flex items-center gap-2 text-[12.5px] text-ink-2"><Mark ok small />{view ? <a href={view} target="_blank" rel="noreferrer" className="rounded px-1 font-semibold text-ink hover:bg-surface-2 hover:underline" title="Open the PDF">PDF attached</a> : "PDF attached"} <button type="button" className="rounded px-1 font-semibold text-brand hover:bg-brand-soft disabled:opacity-50" disabled={busy} onClick={onReplace} title={replaceTitle}>{busy ? <Busy text="Replacing in Zoho…" /> : "Replace"}</button></p>
   ) : (
     <p className="mt-1.5 flex items-center gap-2 text-[12.5px] text-ink-2"><Mark ok={false} small />No PDF <button type="button" className="rounded px-1 font-semibold text-brand hover:bg-brand-soft disabled:opacity-50" disabled={busy} onClick={onPick}>{busy ? <Busy text="Attaching in Zoho…" /> : "Attach"}</button></p>
   );
@@ -779,7 +779,7 @@ function Row({ i, sign, onPatch: patchIds, link, pi, customer, inPi = false }: {
             {!i.poOk && <span className="shrink-0 text-[12.5px] font-semibold text-brand">Add</span>}
           </button>
         )}
-        <Pdf has={i.poPdf} pending={i.pending} busy={busy === "poPdf"} onPick={() => { replacing.current = false; poFile.current?.click(); }} onReplace={() => { replacing.current = true; poFile.current?.click(); }}
+        <Pdf view={`/api/invoice-converter?view=${i.id}&part=po`} has={i.poPdf} pending={i.pending} busy={busy === "poPdf"} onPick={() => { replacing.current = false; poFile.current?.click(); }} onReplace={() => { replacing.current = true; poFile.current?.click(); }}
           replaceTitle={pi ? `Delete the PO PDF in Zoho and attach a new one, on every invoice of ${pi}` : "Delete the PO PDF in Zoho and attach a new one"} />
         {!i.poPdf && !i.pending && Boolean(i.poFound?.length) && (
           <button type="button" onClick={() => setPreview(true)} className="press mt-2 inline-flex max-w-full items-center gap-1.5 rounded-full bg-brand-soft px-3 py-1.5 text-[12.5px] font-semibold text-brand hover:underline" title={i.poFound!.map((f) => f.name).join(", ")}>
@@ -818,7 +818,7 @@ function Row({ i, sign, onPatch: patchIds, link, pi, customer, inPi = false }: {
             {/* Made in Zoho: Zoho's own PDF, opened from Zoho (owner, 2 Dec), nothing to attach. */}
             {i.ewayPdfZoho ? (
               <p className="mt-1.5 flex items-center gap-2 text-[12.5px] text-ink-2"><Mark ok small />PDF from Zoho <a href={`/api/invoice-converter?ewayPdf=${i.id}`} target="_blank" rel="noreferrer" className="rounded px-1 font-semibold text-brand hover:bg-brand-soft" title="Zoho's e-way bill PDF, read now (goes into the merged PDF too)">Open</a></p>
-            ) : <Pdf has={i.ewayPdf} pending={false} busy={busy === "ewayPdf"} onPick={() => { replacing.current = false; ewayFile.current?.click(); }} onReplace={() => { replacing.current = true; ewayFile.current?.click(); }} replaceTitle="Delete the e-way bill PDF in Zoho and attach a new one" />}
+            ) : <Pdf view={`/api/invoice-converter?view=${i.id}&part=eway`} has={i.ewayPdf} pending={false} busy={busy === "ewayPdf"} onPick={() => { replacing.current = false; ewayFile.current?.click(); }} onReplace={() => { replacing.current = true; ewayFile.current?.click(); }} replaceTitle="Delete the e-way bill PDF in Zoho and attach a new one" />}
           </>
         )}
         <input ref={ewayFile} type="file" accept="application/pdf,.pdf" className="hidden" onChange={(e) => { attach("eway", e.target.files?.[0]); e.target.value = ""; }} />

@@ -1,6 +1,6 @@
 import { signedInMember, unauthorized } from "@/lib/auth";
 import { canConvertInvoices, canPairDscSigner, isAdmin } from "@/lib/roles";
-import { zohoEwayPdf, attachExtra, attachFoundPo, attachPdf, attachSigned, mergeAttachments, checkInvoiceSign, converterData, draftInvoiceSign, mergedInvoicePdf, removeExtra, setEway, setPoForPi, setSigner, signedInvoicePdf, signerOf, startInvoiceSign } from "@/lib/invoiceConverter";
+import { partPdf, zohoEwayPdf, attachExtra, attachFoundPo, attachPdf, attachSigned, mergeAttachments, checkInvoiceSign, converterData, draftInvoiceSign, mergedInvoicePdf, removeExtra, setEway, setPoForPi, setSigner, signedInvoicePdf, signerOf, startInvoiceSign } from "@/lib/invoiceConverter";
 import { connectSign, signInfo } from "@/lib/zohoSign";
 import { checkAgain, isDue, poFileFor, poLog, poLogFile, savePageText, scanPoFolder } from "@/lib/poFolder";
 import { goodWdId, workdriveOpen } from "@/lib/workdrive";
@@ -16,6 +16,7 @@ export const maxDuration = 60;
  *  GET                         — every customer with their invoices (PO, e-way bill, signing), Zoho Sign's connection, your signer details
  *  GET ?signed=<invoice id>    — the signed PDF (once Zoho Sign says completed)
  *  GET ?ewayPdf=<invoice id>   — Zoho's own e-way bill PDF (an e-way bill made in Zoho), read live, to open
+ *  GET ?view=<invoice id>&part=po|eway — the PO or e-way bill PDF on its own, to look at
  *  GET ?merged=<invoice id>&parts=invoice,po,eway,others,pi,pifiles — those, in that order, as one PDF, unsigned (with=po,others = older form)
  *  GET ?po=<WorkDrive file>&id=<invoice> — a PO PDF found for that invoice, to look at (only one that carries its PO number)
  *  POST { action: "scanPo" }                       — read the new PDFs in the WorkDrive PO folder; { files, left, due, … } (ask again while left > 0)
@@ -141,6 +142,13 @@ export async function GET(request: Request) {
       if (!/^[a-f0-9]{24}$/.test(job)) return json({ error: "Unknown job" }, 400);
       const st = await jobStatus(job);
       return st ? json(st) : json({ error: "Unknown job" }, 404);
+    }
+    const look = q.get("view");
+    if (look) {
+      const part = q.get("part");
+      if (!ID.test(look) || (part !== "po" && part !== "eway")) return json({ error: "Unknown file" }, 400);
+      const f = await partPdf(look, part);
+      return new Response(Buffer.from(f.bytes), { headers: { "content-type": "application/pdf", "content-disposition": `inline; filename="${f.name.replace(/"/g, "")}"`, "cache-control": "private, no-store" } });
     }
     const ewb = q.get("ewayPdf");
     if (ewb) {
