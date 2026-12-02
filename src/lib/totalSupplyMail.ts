@@ -16,7 +16,7 @@ export async function sendTsMail(m: { to: string[]; cc: string[]; subject: strin
   } catch (e) {
     // Gmail's answer says what's wrong; the password is never in it.
     const code = (e as { code?: string }).code;
-    throw new Error(code === "EAUTH" ? "Gmail refused the App Password for saletotalsupply@gmail.com: make a new one and update it on Vercel" : `Gmail didn't send it: ${e instanceof Error ? e.message : "unknown error"}`);
+    throw new Error(code === "EAUTH" ? `Gmail refused the App Password for ${TS.sender}: make a new one and update it on Vercel` : `Gmail didn't send it: ${e instanceof Error ? e.message : "unknown error"}`);
   } finally {
     mail.close();
   }

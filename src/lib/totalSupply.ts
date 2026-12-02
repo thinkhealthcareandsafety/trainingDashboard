@@ -10,7 +10,7 @@ export const TS = {
   gstin: "27AATFT1547J1ZL",
   address: ["Building No. 1, Unit 109, Sonal Link Industrial Estate,", "Opposite Sai Palace Hotel, Link Road, Malad West", "Mumbai Maharashtra 400064", "India"],
   state: "MH", // Zoho's code for Maharashtra: a buyer there pays CGST + SGST, elsewhere IGST
-  sender: "saletotalsupply@gmail.com",
+  sender: "quotations.totalsupply@gmail.com", // owner, 2 Dec (was saletotalsupply@)
   person: "Parteek Nathani",
   phone: "7417114450",
   terms: "100% Advance",
