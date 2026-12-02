@@ -343,7 +343,7 @@ function StockCell({ item }: { item: Item | undefined }) {
 }
 
 // Wide: one row per item like Zoho. Phone: the item on its own row, then quantity, rate, amount (no stock / GST).
-const GRID = "grid grid-cols-[4.5rem_minmax(0,1fr)_6.5rem_2rem] items-center gap-2 sm:grid-cols-[minmax(0,1fr)_7rem_5rem_7.5rem_4.5rem_7.5rem_2rem]";
+const GRID = "grid grid-cols-[3.5rem_minmax(0,1fr)_5.5rem_3rem] items-center gap-2 sm:grid-cols-[minmax(0,1fr)_7rem_5rem_7.5rem_4.5rem_7.5rem_3.5rem]";
 
 /** `fresh` ("New quotation"): from scratch — no lines or fields from their last quote (it can still be copied in). */
 function QuotePopup({ customer, fresh = false, start, fromId, mode, live, onClose }: { customer: Customer; fresh?: boolean; start?: StartLine[]; fromId?: string; mode?: "copy" | "revise"; live: boolean; onClose: (sent: boolean) => void }) {
@@ -375,14 +375,15 @@ function QuotePopup({ customer, fresh = false, start, fromId, mode, live, onClos
   const [f, setF] = useState<Form | null>(null);
   const [more, setMore] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
+  const [extras, setExtras] = useState(false); // discount / shipping / adjustment shown
   const [browsing, setBrowsing] = useState(false);
   const [busy, setBusy] = useState<"" | "send" | "draft">("");
   const [error, setError] = useState("");
   const [done, setDone] = useState<{ estimateId: string; number: string; total: number; url: string; ours: number; emailedTo?: string } | null>(null);
   // After "Save and email…" (#150 step 5) the done screen is the email step until it's sent or skipped.
   const [emailing, setEmailing] = useState(false);
-  // Their newest quotation is still a draft (owner, 30 Oct: "Save and email" → back → reopened → a second quotation was
-  // made): opening them continues that draft — saving updates it in Zoho; "start a new quotation" makes another.
+  // `newInstead`: don't save over a draft. Since 2 Dec only Edit draft / Revise (or a customer with no quotes yet, via the
+  // plain Quote start) saves over one; New quotation and Same items always make another.
   const [newInstead, setNewInstead] = useState(fresh || mode === "copy");
   const key = useRef(0);
   const row = (l: Omit<Line, "key">): Line => ({ ...l, key: ++key.current });
@@ -460,6 +461,12 @@ function QuotePopup({ customer, fresh = false, start, fromId, mode, live, onClos
   const why = !live ? "Only the live site creates quotations" : !filled.length ? "Add at least one item" : filled.some((l) => !(l.qty > 0)) ? "Every item needs a quantity"
     : !f?.sendToCrm || !f.reminderFrequency ? "Fill in Send to CRM and Reminder frequency" : t && t.discount > t.sub ? "The discount is more than the items" : "";
   const whySend = why || (!to.length ? "Pick who it goes to" : "");
+  // Closing with items picked and nothing saved asks first (a click outside used to drop the whole quote).
+  const leave = () => {
+    if (busy) return;
+    if (!done && filled.length && !window.confirm("Close without saving this quotation?")) return;
+    onClose(Boolean(done));
+  };
 
   // Both save the quotation in Zoho without Zoho's standard email; "Save and email…" then opens our email step
   // (Zoho's template, its PDF attached, + your attachments).
@@ -500,7 +507,7 @@ function QuotePopup({ customer, fresh = false, start, fromId, mode, live, onClos
   const c = detail?.customer;
   const gstLine = c && (c.tax === "none" ? "Outside India · no GST" : [c.gstin && `GSTIN ${c.gstin}`, c.state, c.tax === "intra" ? "CGST + SGST" : "IGST (outside Maharashtra)"].filter(Boolean).join(" · "));
   return (
-    <div className="fade-in fixed inset-0 z-[70] grid place-items-center bg-black/30 p-3" onMouseDown={busy ? undefined : () => onClose(Boolean(done))}>
+    <div className="fade-in fixed inset-0 z-[70] grid place-items-center bg-black/30 p-3" onMouseDown={busy ? undefined : leave}>
       <div role="dialog" aria-label={`Quotation for ${customer.name}`} className="modal-in flex max-h-[96vh] w-full min-w-0 max-w-[88rem] flex-col rounded-2xl bg-surface shadow-pop" onMouseDown={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3 px-6 pt-5">
           <div className="min-w-0">
@@ -508,7 +515,7 @@ function QuotePopup({ customer, fresh = false, start, fromId, mode, live, onClos
             <h3 className="truncate text-[21px] font-bold tracking-tight text-ink" title={customer.name}>{customer.name}</h3>
             {gstLine && <p className="text-[13.5px] text-muted">{gstLine}</p>}
           </div>
-          <button className={btn.quiet} onClick={() => onClose(Boolean(done))} aria-label="Close" disabled={Boolean(busy)}>✕</button>
+          <button className={btn.quiet} onClick={leave} aria-label="Close" disabled={Boolean(busy)}>✕</button>
         </div>
 
         {done && emailing ? (
@@ -542,52 +549,55 @@ function QuotePopup({ customer, fresh = false, start, fromId, mode, live, onClos
         ) : (
           <>
             <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-6 pb-3 pt-3">
-              {draftId && revising && detail.last!.status !== "draft" && <p className="mb-3 rounded-xl border border-brand/40 bg-brand-soft px-3 py-2 text-[14px] text-ink">Revising <b>{detail.last!.number}</b> ({fmtDay(detail.last!.date)}) — saving updates it in Zoho Books with the same number, then you can email it again. <button className="font-semibold text-brand hover:underline" onClick={() => { setNewInstead(true); }}>Make it a new quotation instead</button></p>}
-              {draftId && !(revising && detail.last!.status !== "draft") && <p className="mb-3 rounded-xl border border-brand/40 bg-brand-soft px-3 py-2 text-[14px] text-ink">Continuing the draft <b>{detail.last!.number}</b> ({fmtDay(detail.last!.date)}) — saving updates it in Zoho Books, no second quotation. <button className="font-semibold text-brand hover:underline" onClick={() => { setNewInstead(true); setLines([blank()]); }}>Start a new quotation instead</button></p>}
-              {detail.recent && !draftId && <p className="mb-3 rounded-xl border border-medium/50 bg-medium-bg px-3 py-2 text-[14px] font-medium text-medium">⚑ {detail.recent.number} went to them {detail.recent.days === 0 ? "today" : `${detail.recent.days} days ago`} — a quotation is valid 15 days.</p>}
+              {/* One slim line instead of banners (owner, 2 Dec: "looks cluttered"). */}
+              {draftId && <p className="mb-2 text-[13.5px] text-muted">{revising && detail.last!.status !== "draft" ? <>Revising <b className="text-ink-2">{detail.last!.number}</b> · same number in Zoho</> : <>Editing the draft <b className="text-ink-2">{detail.last!.number}</b> · saves over it</>} · <button className="font-semibold text-brand hover:underline" onClick={() => { setNewInstead(true); if (!revising) setLines([blank()]); }}>make a new one instead</button></p>}
+              {detail.recent && !draftId && <p className="mb-2 text-[13.5px] font-medium text-medium">⚑ {detail.recent.number} went to them {detail.recent.days === 0 ? "today" : `${detail.recent.days} days ago`}</p>}
 
-              <p className={label}>To</p>
-              <div className="mt-1 flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className={`${label} mr-1`}>To</span>
                 {detail.contacts.map((p) => (
-                  <label key={p.id} className={`flex max-w-full min-w-0 cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-[14px] ${to.includes(p.id) ? "border-brand bg-brand-soft" : "border-line"} ${p.email ? "" : "cursor-not-allowed opacity-50"}`} title={p.email ? undefined : "No email in Zoho"}>
+                  <label key={p.id} className={`flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[13.5px] ${to.includes(p.id) ? "border-brand bg-brand-soft" : "border-line"} ${p.email ? "" : "cursor-not-allowed opacity-50"}`} title={p.email ? `${p.email}${p.primary ? " · primary contact" : ""}` : "No email in Zoho"}>
                     <input type="checkbox" className="accent-[var(--brand)]" disabled={!p.email} checked={to.includes(p.id)} onChange={(e) => setTo((x) => (e.target.checked ? [...x, p.id] : x.filter((y) => y !== p.id)))} />
-                    <span className="text-ink">{p.name ?? p.email ?? "Contact"}</span>
-                    {p.email && p.name && <span className="min-w-0 truncate text-muted">{p.email}</span>}
-                    {p.primary && <span className="rounded bg-surface-2 px-1.5 text-[11px] font-bold text-muted">PRIMARY</span>}
+                    <span className="min-w-0 truncate text-ink">{p.name ?? p.email ?? "Contact"}</span>
+                    {p.primary && <span className="size-1.5 shrink-0 rounded-full bg-brand" aria-label="primary contact" />}
                   </label>
                 ))}
                 <AddEmail customerId={customer.id} live={live} onAdded={addContact} />
-                {!detail.contacts.some((p) => p.email) && <p className="basis-full text-[14px] text-high">No contact person with an email yet. Add one here, or save it as a draft.</p>}
+                {!detail.contacts.some((p) => p.email) && <p className="basis-full text-[13.5px] text-high">No contact with an email yet: add one, or save a draft.</p>}
               </div>
 
-              <div className="mt-3 grid gap-x-3 gap-y-2 sm:grid-cols-2 lg:grid-cols-4">
+              {/* Always visible: who it's from, what it is, the deal (owner, 2 Dec). The rest folds into one line. */}
+              <div className="mt-3 grid gap-x-3 gap-y-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.6fr)]">
                 <Field name="Sales person">
                   <Choice value={f.salesperson} options={detail.salespeople} onChange={(v) => upd({ salesperson: v })} blank="Zoho's default" aria="Sales person" />
                 </Field>
-                <Field name="Send to CRM" required><Choice value={f.sendToCrm} options={detail.options.sendToCrm} onChange={(v) => upd({ sendToCrm: v })} aria="Send to CRM" /></Field>
-                <Field name="Reminder frequency" required><Choice value={f.reminderFrequency} options={detail.options.reminderFrequency} onChange={(v) => upd({ reminderFrequency: v })} aria="Reminder frequency" /></Field>
                 <Field name="Product type"><Choice value={pt} options={detail.options.productType} onChange={(v) => upd({ productType: v, ptTyped: true })} blank="—" aria="Product type" /></Field>
-                <Field name="Lead source"><Choice value={f.leadSource} options={detail.options.leadSource} onChange={(v) => upd({ leadSource: v })} blank="—" aria="Lead source" /></Field>
-                <Field name="Deal name" wide>
+                <Field name="Deal name">
                   <input className={`${inputCls} !h-9 text-[14px]`} value={deal} placeholder="Product type, quantity, city" maxLength={100} onChange={(e) => upd({ dealName: e.target.value, dealTyped: true })} aria-label="Deal name" />
                 </Field>
-                {more ? (
-                  <>
-                    <Field name="Reference #"><input className={`${inputCls} !h-9 text-[14px]`} value={f.reference} maxLength={50} onChange={(e) => upd({ reference: e.target.value })} aria-label="Reference number" /></Field>
-                    <Field name="Expiry date"><input className={`${inputCls} !h-9 text-[14px]`} type="date" min={detail.today} max="9999-12-31" value={f.expiry} onChange={(e) => upd({ expiry: e.target.value })} aria-label="Expiry date" /></Field>
-                  </>
-                ) : (
-                  <div className="flex items-end"><button className={`${btn.quiet} !h-9`} onClick={() => setMore(true)}>+ Reference #, expiry date</button></div>
-                )}
               </div>
+              {more || !f.sendToCrm || !f.reminderFrequency ? (
+                <div className="mt-2 grid gap-x-3 gap-y-2 sm:grid-cols-2 lg:grid-cols-5">
+                  <Field name="Send to CRM" required><Choice value={f.sendToCrm} options={detail.options.sendToCrm} onChange={(v) => upd({ sendToCrm: v })} aria="Send to CRM" /></Field>
+                  <Field name="Reminder frequency" required><Choice value={f.reminderFrequency} options={detail.options.reminderFrequency} onChange={(v) => upd({ reminderFrequency: v })} aria="Reminder frequency" /></Field>
+                  <Field name="Lead source"><Choice value={f.leadSource} options={detail.options.leadSource} onChange={(v) => upd({ leadSource: v })} blank="—" aria="Lead source" /></Field>
+                  <Field name="Reference #"><input className={`${inputCls} !h-9 text-[14px]`} value={f.reference} maxLength={50} onChange={(e) => upd({ reference: e.target.value })} aria-label="Reference number" /></Field>
+                  <Field name="Expiry date"><input className={`${inputCls} !h-9 text-[14px]`} type="date" min={detail.today} max="9999-12-31" value={f.expiry} onChange={(e) => upd({ expiry: e.target.value })} aria-label="Expiry date" /></Field>
+                </div>
+              ) : (
+                <p className="mt-1.5 text-[13px] text-muted">
+                  CRM {f.sendToCrm} · reminder {f.reminderFrequency.toLowerCase()} · {f.leadSource.trim() || "no lead source"} · {f.reference ? `ref ${f.reference}` : "no reference"} · {f.expiry ? `valid until ${fmtDay(f.expiry)}` : "no expiry"}{" "}
+                  <button className="ml-1 font-semibold text-brand hover:underline" onClick={() => setMore(true)}>Edit</button>
+                </p>
+              )}
 
-              <div className="mt-3 flex items-center justify-between gap-3">
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line pt-3">
                 <div className="flex items-center gap-3">
                   <p className={label}>Items</p>
-                  <button className={`${btn.primary} !h-8`} onClick={() => setBrowsing(true)}>▦ Browse items</button>
+                  <button className={`${btn.ghost} !h-8 whitespace-nowrap`} onClick={() => setBrowsing(true)}>▦ Browse items</button>
                 </div>
-                {detail.last && fresh && <p className="text-[13px] text-muted">From scratch · <button className="font-semibold text-brand hover:underline" onClick={() => setLines(detail.last!.lines.map((l) => row(l)))}>copy {detail.last.number}</button></p>}
-                {detail.last && !fresh && !draftId && <p className="text-[13px] text-muted">Started from {detail.last.number} ({fmtDay(detail.last.date)}) · <button className="font-semibold text-brand hover:underline" onClick={() => setLines([blank()])}>start empty</button></p>}
+                {detail.last && fresh && <button className="text-[13px] font-semibold text-brand hover:underline" onClick={() => setLines(detail.last!.lines.map((l) => row(l)))}>copy {detail.last.number}</button>}
+                {detail.last && !fresh && !draftId && <p className="text-[13px] text-muted">From {detail.last.number} · <button className="font-semibold text-brand hover:underline" onClick={() => setLines([blank()])}>start empty</button></p>}
               </div>
               <div>
                 <div>
@@ -629,28 +639,32 @@ function QuotePopup({ customer, fresh = false, start, fromId, mode, live, onClos
                           <input className={`${inputCls} !h-9 text-right text-[14px] num`} type="number" min={0} value={l.rate} onChange={(e) => set(l.key, { rate: Number(e.target.value) })} onKeyDown={enterAdds} aria-label="Rate before tax" />
                           <span className="num hidden text-right text-[14px] text-ink-2 sm:block">{!l.itemId ? "" : detail.customer.tax === "none" ? "—" : l.gst === null ? "?" : `${l.gst}%`}</span>
                           <span className="num text-right text-[14px] text-ink">{l.itemId ? inr2(l.qty * l.rate) : "—"}</span>
-                          <button className="rounded-full text-[15px] text-muted hover:text-high" onClick={() => setLines((ls) => (ls.length > 1 ? ls.filter((x) => x.key !== l.key) : [blank()]))} aria-label="Remove item">✕</button>
+                          <span className="flex items-center justify-end gap-0.5">
+                            {l.itemId && !l.open && !l.description && <button className="grid size-6 place-items-center rounded-full text-[14px] text-muted hover:bg-surface-2 hover:text-ink sm:size-7" onClick={() => set(l.key, { open: true })} title="Add a description" aria-label={`Add a description to ${l.name}`}>✎</button>}
+                            <button className="grid size-6 place-items-center rounded-full text-[15px] text-muted hover:bg-surface-2 hover:text-high sm:size-7" onClick={() => setLines((ls) => (ls.length > 1 ? ls.filter((x) => x.key !== l.key) : [blank()]))} aria-label="Remove item">✕</button>
+                          </span>
                         </div>
+                        {/* The description shows only when there is one (owner, 2 Dec); ✎ in the row adds it. */}
                         {l.itemId && (
                           l.open ? (
                             <textarea className={`${inputCls} mt-1 !h-auto py-1.5 text-[13.5px] leading-snug`} rows={Math.min(8, Math.max(2, (l.description ?? "").split("\n").length))} value={l.description ?? ""} onChange={(e) => set(l.key, { description: e.target.value })} aria-label={`Description of ${l.name}`} autoFocus />
-                          ) : (
+                          ) : l.description ? (
                             <button className="mt-0.5 block w-full truncate pl-3 text-left text-[13px] text-muted hover:text-ink" onClick={() => set(l.key, { open: true })} title="Edit the description on the quotation">
-                              {l.description ? <>✎ {l.description.split("\n")[0]}{l.description.includes("\n") ? " …" : ""}</> : "✎ Add a description"}
+                              {l.description.split("\n")[0]}{l.description.includes("\n") ? " …" : ""}
                             </button>
-                          )
+                          ) : null
                         )}
                       </div>
                     ))}
                   </div>
                 </div>
               </div>
-              <button className={`${btn.ghost} mt-2 !h-8`} onClick={() => setLines((ls) => [...ls, blank()])}>+ Add a line</button>
+              <button className={`${btn.quiet} mt-1 !h-8`} onClick={() => setLines((ls) => [...ls, blank()])}>+ Add a line</button>
 
               <div className="mt-2 grid gap-5 border-t border-line pt-3 lg:grid-cols-[minmax(0,1fr)_24rem]">
                 <div className="min-w-0 text-[13.5px] text-muted">
-                  <p>Zoho adds each item&apos;s GST and sends its standard quotation email with the PDF.{t.noGst && " An item's GST isn't known here yet (?) — Zoho adds it."}</p>
-                  <button className="mt-2 font-semibold text-brand hover:underline" onClick={() => setNotesOpen((o) => !o)}>{notesOpen ? "▾" : "▸"} Customer notes &amp; terms</button>
+                  {t.noGst && <p className="mb-2">An item&apos;s GST isn&apos;t known here yet (?): Zoho adds it.</p>}
+                  <button className="font-semibold text-brand hover:underline" onClick={() => setNotesOpen((o) => !o)}>{notesOpen ? "▾" : "▸"} Customer notes &amp; terms</button>
                   {notesOpen && (
                     <div className="mt-2 grid gap-3 sm:grid-cols-2">
                       <Field name="Customer notes"><textarea className={`${inputCls} !h-auto py-1.5 text-[13.5px]`} rows={6} value={f.notes} onChange={(e) => upd({ notes: e.target.value })} aria-label="Customer notes" /></Field>
@@ -660,6 +674,9 @@ function QuotePopup({ customer, fresh = false, start, fromId, mode, live, onClos
                 </div>
                 <div className="space-y-1 self-start rounded-xl bg-surface-2 px-4 py-2.5 text-[14px] sm:[&_span]:whitespace-nowrap">
                   <div className="flex justify-between"><span className="text-ink-2">Sub total</span><span className="num text-ink">{inr2(t.sub)}</span></div>
+                  {/* Discount, shipping, adjustment fold away until wanted or filled (owner, 2 Dec). */}
+                  {!(extras || f.discount || f.shipping || f.adjustment) && <button className="text-[13px] font-semibold text-brand hover:underline" onClick={() => setExtras(true)}>+ Discount, shipping, adjustment</button>}
+                  {(extras || f.discount || f.shipping || f.adjustment) && <>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-ink-2">Discount</span>
                     <span className="flex items-center gap-1.5">
@@ -675,23 +692,24 @@ function QuotePopup({ customer, fresh = false, start, fromId, mode, live, onClos
                       <span className="num w-20 text-right text-ink sm:w-24">{inr2(t.shipping)}</span>
                     </span>
                   </div>
+                  </>}
                   {t.taxes.map((x) => <div key={x.label} className="flex justify-between"><span className="text-ink-2">{x.label}</span><span className="num text-ink">{inr2(x.amount)}</span></div>)}
-                  <div className="flex items-center justify-between gap-2">
+                  {(extras || f.discount || f.shipping || f.adjustment) && <div className="flex items-center justify-between gap-2">
                     <span className="text-ink-2">Adjustment</span>
                     <span className="flex items-center gap-1.5">
                       <input className={`${inputCls} !h-8 !w-24 text-right sm:!w-[8.4rem] text-[13.5px] num`} type="number" value={f.adjustment} placeholder="0" onChange={(e) => upd({ adjustment: e.target.value })} aria-label="Adjustment" />
                       <span className="num w-20 text-right text-ink sm:w-24">{inr2(t.adjustment)}</span>
                     </span>
-                  </div>
+                  </div>}
                   <div className="flex justify-between border-t border-line pt-2 text-[17px] font-bold text-ink"><span>Total</span><span className="num">{inr2(t.total)}</span></div>
                 </div>
               </div>
             </div>
             <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-6 py-4">
-              {error && <span className="mr-auto text-[14px] font-medium text-high">{error}</span>}
-              <button className={btn.ghost} onClick={() => onClose(false)} disabled={Boolean(busy)}>Cancel</button>
-              <button className={btn.ghost} onClick={() => submit(false)} disabled={Boolean(why) || Boolean(busy)} title={why || "Make it in Zoho Books without emailing it"}>{busy === "draft" ? "Saving…" : draftId ? "Save the draft" : "Save as draft in Zoho"}</button>
-              <button className={btn.primary} onClick={() => submit(true)} disabled={Boolean(whySend) || Boolean(busy)} title={whySend || `Save it, then check the email to ${emails} before it goes`}>{busy === "send" ? "Saving…" : "Save and email…"}</button>
+              {error ? <span className="mr-auto text-[14px] font-medium text-high">{error}</span> : whySend && !busy && <span className="mr-auto text-[13.5px] text-muted">{whySend}</span>}
+              <button className={btn.ghost} onClick={() => leave()} disabled={Boolean(busy)}>Cancel</button>
+              <button className={btn.ghost} onClick={() => submit(false)} disabled={Boolean(why) || Boolean(busy)} title={why || "Save it in Zoho Books without emailing it"}>{busy === "draft" ? "Saving…" : "Save draft"}</button>
+              <button className={btn.primary} onClick={() => submit(true)} disabled={Boolean(whySend) || Boolean(busy)} title={whySend || `Save it, then check the email to ${emails} before it goes`}>{busy === "send" ? "Saving…" : "Save & email…"}</button>
             </div>
           </>
         )}
@@ -887,34 +905,29 @@ function EmailStep({ quote, live, customerId, onContact, known, compose, onBack,
   return (
     <>
       <div className="no-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto px-6 py-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          {ts ? <p className="text-[14px] text-ink-2"><span className={label}>From</span> <span className="ml-1 font-semibold">Total Supply</span> <span className="text-muted">{ts.from}</span></p>
-            : <p className="text-[14px] text-ink-2">{draft.from && <><span className={label}>From</span> <span className="ml-1">{draft.from}</span></>}</p>}
-          {!ts && <button className={`${btn.ghost} !h-9`} onClick={openTs} disabled={tsBusy || busy} title="A second quotation for these items, from Total Supply's Gmail, each price up by a random 1–15%">{tsBusy ? "Working it out…" : "Total Supply quotation"}</button>}
-        </div>
-        <div>
+        {ts && <p className="text-[14px] text-ink-2"><span className={label}>From</span> <span className="ml-1 font-semibold">Total Supply</span> <span className="text-muted">{ts.from}</span></p>}
+        {/* Who: To and Cc as two tidy rows, a label on the left (owner, 2 Dec: "looks cluttered"). */}
+        <div className="grid grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-x-2 gap-y-2">
           <span className={label}>To</span>
-          <div className="mt-1 flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             {people.map((x) => (
-              <label key={x.email} className={`flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-[14px] ${picked.includes(x.email) ? "border-brand bg-brand-soft text-ink" : "border-line text-ink-2"}`}>
+              <label key={x.email} className={`flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[13.5px] ${picked.includes(x.email) ? "border-brand bg-brand-soft text-ink" : "border-line text-ink-2"}`} title={x.email}>
                 <input type="checkbox" className="accent-[var(--brand)]" checked={picked.includes(x.email)} onChange={(e) => setPicked((p) => (e.target.checked ? [...p, x.email] : p.filter((m) => m !== x.email)))} />
-                {x.name ? <>{x.name} <span className="text-muted">{x.email}</span></> : x.email}
+                <span className="min-w-0 truncate">{x.name ?? x.email}</span>
               </label>
             ))}
             <AddEmail customerId={customerId} live={live} onCc={(m) => setCc((x) => (x.toLowerCase().split(/[,;\s]+/).includes(m) ? x : [x.trim(), m].filter(Boolean).join(", ")))} onAdded={(p) => { onContact(p); setPicked((x) => { const have = people.find((o) => o.email.toLowerCase() === p.email)?.email ?? p.email; return x.includes(have) ? x : [...x, have]; }); }} />
           </div>
-        </div>
-        <div>
           <span className={label}>Cc</span>
-          {/* On every quote email (owner, 4 Nov): the server adds them, so they can't be taken off. */}
-          <div className="mt-1 flex flex-wrap items-center gap-2">
+          {/* On every quote email (owner, 4 Nov) unless unticked. */}
+          <div className="flex flex-wrap items-center gap-1.5">
             {!ts && mergeCc(to, []).map((m) => (
-              <label key={m} className={`flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-[14px] ${ccOff.includes(m) ? "border-line text-muted line-through" : "border-brand bg-brand-soft text-ink"}`} title="Copied on every quote email unless you untick it">
+              <label key={m} className={`flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-[13px] ${ccOff.includes(m) ? "border-line text-muted line-through" : "border-line bg-surface-2 text-ink-2"}`} title="Copied on every quote email unless you untick it">
                 <input type="checkbox" className="accent-[var(--brand)]" checked={!ccOff.includes(m)} onChange={(e) => setCcOff((x) => (e.target.checked ? x.filter((y) => y !== m) : [...x, m]))} />
                 {m}
               </label>
             ))}
-            <input className={`${inputCls} !h-9 min-w-0 flex-1 basis-56 text-[14px]`} value={cc} onChange={(e) => setCc(e.target.value)} placeholder="Other emails, comma between" aria-label="Other Cc emails" />
+            <input className={`${inputCls} !h-8 min-w-0 flex-1 basis-48 text-[13.5px]`} value={cc} onChange={(e) => setCc(e.target.value)} placeholder="Other emails, comma between" aria-label="Other Cc emails" />
           </div>
         </div>
         {coNeeded && (
@@ -938,25 +951,9 @@ function EmailStep({ quote, live, customerId, onContact, known, compose, onBack,
               <input className={`${inputCls} !h-9 text-[14px]`} value={co.phone} onChange={(e) => typeCo("phone", e.target.value)} placeholder={coSame.phone && !fromOriginal.phone ? "Not in Zoho: type it" : "Training Coordinator's Number"} aria-label="Training Coordinator's Number" inputMode="tel" maxLength={20} />
               <input className={`${inputCls} !h-9 text-[14px]`} value={co.email} onChange={(e) => typeCo("email", e.target.value)} placeholder="Training Coordinator's Email" aria-label="Training Coordinator's Email" type="email" maxLength={200} />
             </div>
-            <p className="mt-2 text-[13px] text-muted">The email goes to the coordinator first; everyone ticked in To is copied. They&apos;re saved on the customer in Zoho as &ldquo;Training Coordinator&rdquo;; if that email is already there, its name and number change to these. On a quote with only training, their Training Manager login goes under the message, with a fresh password (unless they chose their own).</p>
+            <p className="mt-2 text-[13px] text-muted" title="Everyone ticked in To is copied. If that email is already on the customer, its name and number change to these. On a quote with only training, their Training Manager login goes under the message, with a fresh password (unless they chose their own).">Gets the email first, is saved on the customer as Training Coordinator, and gets the portal login. ⓘ</p>
           </div>
         )}
-        <div className="flex flex-wrap items-center gap-2">
-          <span className={label}>Template</span>
-          <select className={`${inputCls} !h-9 !w-auto text-[14px]`} value={tpl} onChange={(e) => choose(e.target.value, skip)} aria-label="Email template">
-            {TEMPLATES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
-            {!ts && <option value="zoho">Zoho&apos;s standard email</option>}
-          </select>
-          <a href="/templates" target="_blank" rel="noreferrer" className="text-[13px] font-medium text-brand hover:underline" title="Change the templates' wording (opens in a new tab, so this email stays as it is)">Edit templates</a>
-          {tpl !== "zoho" && tpl !== "formal" && tpl !== "short" && topics.map((t) => {
-            const on = !skip.includes(t.id);
-            return (
-              <button key={t.id} type="button" title={`${on ? "Leave out" : "Add"} the paragraph about ${t.names.join(", ")}`}
-                className={`rounded-full border px-3 py-1 text-[13.5px] ${on ? "border-brand bg-brand-soft text-ink" : "border-line text-muted line-through"}`}
-                onClick={() => choose(tpl, on ? [...skip, t.id] : skip.filter((x) => x !== t.id))}>{t.label}</button>
-            );
-          })}
-        </div>
         {ts && (
           <div className="rounded-xl border border-line p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -981,16 +978,35 @@ function EmailStep({ quote, live, customerId, onContact, known, compose, onBack,
             {!ts.ready && <p className="mt-2 text-[13.5px] text-medium">Total Supply&apos;s Gmail isn&apos;t connected yet, so this can&apos;t be sent. You can still check the prices and the PDF.</p>}
           </div>
         )}
-        {!ts && <div className="flex flex-wrap items-center gap-2">
-          <span className={label}>Zia</span>
-          <input className={`${inputCls} !h-9 min-w-0 flex-1 basis-64 text-[14px]`} value={ziaText} onChange={(e) => setZiaText(e.target.value)} maxLength={1000}
-            placeholder="Tell Zia what to write — e.g. AED email, mention training and warranty" aria-label="What Zia should write" />
-          <button className={`${btn.ghost} !h-9`} onClick={toZia} disabled={!live || ziaBusy} title={!live ? "Only the live site asks Zia" : draft.ziaVia === "flow" ? "Zia writes the email and it fills in here by itself" : `Leaves a draft in ${ZIA_MAILBOX}'s Zoho Mail`}>{ziaBusy && draft.ziaVia === "flow" ? "Zia is writing…" : "Send to Zia"}</button>
-          {/* Through Zoho Flow the email fills in by itself (owner, 2 Dec: no Pull button needed); the Zoho Mail draft way still needs both. */}
-          {draft.ziaVia !== "flow" && <a className={`${btn.ghost} !h-9`} href="https://mail.zoho.in/zm/#mail/folder/drafts" target="_blank" rel="noreferrer">Open Zoho Mail ↗</a>}
-          {draft.ziaVia !== "flow" && <button className={`${btn.ghost} !h-9`} onClick={() => fromZia()} disabled={ziaBusy}>{ziaBusy ? "…" : "Pull from Zia"}</button>}
-          {ziaMsg && <p className="basis-full text-[13px] text-muted">{ziaMsg}</p>}
-        </div>}
+        {/* What fills the message, in one toolbar (owner, 2 Dec): the template and its topic chips, then Zia. */}
+        <div className="rounded-xl border border-line px-3 py-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <select className={`${inputCls} !h-8 !w-auto text-[13.5px]`} value={tpl} onChange={(e) => choose(e.target.value, skip)} aria-label="Email template">
+              {TEMPLATES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+              {!ts && <option value="zoho">Zoho&apos;s standard email</option>}
+            </select>
+            {tpl !== "zoho" && tpl !== "formal" && tpl !== "short" && topics.map((t) => {
+              const on = !skip.includes(t.id);
+              return (
+                <button key={t.id} type="button" title={`${on ? "Leave out" : "Add"} the paragraph about ${t.names.join(", ")}`}
+                  className={`rounded-full border px-2.5 py-0.5 text-[13px] ${on ? "border-brand bg-brand-soft text-ink" : "border-line text-muted line-through"}`}
+                  onClick={() => choose(tpl, on ? [...skip, t.id] : skip.filter((x) => x !== t.id))}>{t.label}</button>
+              );
+            })}
+            <a href="/templates" target="_blank" rel="noreferrer" className="ml-auto text-[12.5px] font-medium text-muted hover:text-brand hover:underline" title="Change the templates' wording (opens in a new tab, so this email stays as it is)">Edit templates</a>
+          </div>
+          {!ts && <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-line pt-2">
+            <span className={label}>Zia</span>
+            <input className={`${inputCls} !h-8 min-w-0 flex-1 basis-64 text-[13.5px]`} value={ziaText} onChange={(e) => setZiaText(e.target.value)} maxLength={1000}
+              onKeyDown={(e) => { if (e.key === "Enter" && live && !ziaBusy) { e.preventDefault(); void toZia(); } }}
+              placeholder="Tell Zia what to write, e.g. AED email, mention training and warranty" aria-label="What Zia should write" />
+            <button className={`${btn.ghost} !h-8`} onClick={toZia} disabled={!live || ziaBusy} title={!live ? "Only the live site asks Zia" : draft.ziaVia === "flow" ? "Zia writes the email and it fills in here by itself" : `Leaves a draft in ${ZIA_MAILBOX}'s Zoho Mail`}>{ziaBusy && draft.ziaVia === "flow" ? "Zia is writing…" : "Send to Zia"}</button>
+            {/* Through Zoho Flow the email fills in by itself (owner, 2 Dec: no Pull button needed); the Zoho Mail draft way still needs both. */}
+            {draft.ziaVia !== "flow" && <a className={`${btn.ghost} !h-8`} href="https://mail.zoho.in/zm/#mail/folder/drafts" target="_blank" rel="noreferrer">Open Zoho Mail ↗</a>}
+            {draft.ziaVia !== "flow" && <button className={`${btn.ghost} !h-8`} onClick={() => fromZia()} disabled={ziaBusy}>{ziaBusy ? "…" : "Pull from Zia"}</button>}
+            {ziaMsg && <p className="basis-full text-[13px] text-muted">{ziaMsg}</p>}
+          </div>}
+        </div>
         <label className="block"><span className={label}>Subject</span><input className={`${inputCls} mt-1 !h-10 text-[14.5px]`} value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={300} /></label>
         <div>
           <span className={label}>Message</span>
@@ -1026,7 +1042,9 @@ function EmailStep({ quote, live, customerId, onContact, known, compose, onBack,
         </div>
       </div>
       <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-6 py-4">
-        {error ? <span className="mr-auto text-[14px] font-medium text-high">{error}</span> : why && !busy && <span className="mr-auto text-[14px] text-medium">{why}</span>}
+        {error ? <span className="mr-auto text-[14px] font-medium text-high">{error}</span> : why && !busy ? <span className="mr-auto text-[14px] text-medium">{why}</span>
+          : !ts && draft.from ? <span className="mr-auto truncate text-[13px] text-muted">From {draft.from}</span> : null}
+        {!ts && <button className={btn.quiet} onClick={openTs} disabled={tsBusy || busy} title="A second quotation for these items, from Total Supply's Gmail, each price up by a random 1–15%">{tsBusy ? "Working it out…" : "Total Supply quotation"}</button>}
         <button className={btn.ghost} onClick={ts ? closeTs : onBack} disabled={busy}>{ts ? "Back to main quotation" : "Not now"}</button>
         <button className={btn.primary} onClick={send} disabled={Boolean(why) || busy} title={why || (ts ? `Gmail sends it from ${ts.from}` : `Zoho Books sends it from your organisation's address`)}>{busy ? "Sending…" : ts ? "Send from Total Supply" : "Send email"}</button>
       </div>
