@@ -8,19 +8,23 @@ import { usePathname } from "next/navigation";
  * Watches the page's own requests: anything asked for just after a click, a key, a page change or the first load. The
  * background checks (live updates each few seconds, the sync heartbeat, polls) start on their own timers, so they never
  * show it. Appears only if something takes longer than a moment.
+ * Owner, 2 Dec ("the loader is mega stuck, also looks ass"): each request counts for at most a minute (the server gives
+ * up at 60 s anyway, so anything older is hung or long-lived), and it's a slim bar with a small calm pill.
  */
 
 const SHOW_AFTER_MS = 350;
 const USER_WINDOW_MS = 2500; // a request this soon after a click / key / page change counts as the person's
+const GIVE_UP_MS = 60_000;
 const QUIET = [/\/api\/changes/, /\/api\/portal\/changes/, /\/api\/zoho\/sync$/, /\/api\/progress\/presence/];
 
-type W = Window & { __thLoad?: { pending: number; since: number; acted: number; subs: Set<() => void> } };
+type T = { active: Map<number, number>; next: number; acted: number; subs: Set<() => void> };
+type W = Window & { __thLoad2?: T };
 
-function tracker() {
+function tracker(): T {
   const w = window as W;
-  if (w.__thLoad) return w.__thLoad;
-  const t = { pending: 0, since: 0, acted: performance.now(), subs: new Set<() => void>() };
-  w.__thLoad = t;
+  if (w.__thLoad2) return w.__thLoad2;
+  const t: T = { active: new Map(), next: 0, acted: performance.now(), subs: new Set() };
+  w.__thLoad2 = t;
   const tell = () => t.subs.forEach((f) => f());
   const act = () => { t.acted = performance.now(); };
   window.addEventListener("pointerdown", act, true);
@@ -33,11 +37,22 @@ function tracker() {
     const path = url.split("?")[0];
     const quiet = QUIET.some((r) => r.test(path)) && !(method === "POST" && /\/api\/zoho\/sync$/.test(path)); // "Sync now" shows it
     if (quiet || performance.now() - t.acted > USER_WINDOW_MS) return real(input, init);
-    if (t.pending++ === 0) t.since = performance.now();
+    const id = t.next++;
+    t.active.set(id, performance.now());
     tell();
-    return real(input, init).finally(() => { t.pending--; tell(); });
+    return real(input, init).finally(() => { t.active.delete(id); tell(); });
   };
   return t;
+}
+
+/** The oldest request still worth waiting for (started less than a minute ago), or null. */
+function oldest(t: T, now: number): number | null {
+  let first: number | null = null;
+  for (const [id, at] of t.active) {
+    if (now - at > GIVE_UP_MS) { t.active.delete(id); continue; }
+    if (first === null || at < first) first = at;
+  }
+  return first;
 }
 
 export function LoadBar() {
@@ -51,8 +66,9 @@ export function LoadBar() {
     const t = tracker();
     let hide: ReturnType<typeof setTimeout> | undefined;
     const tick = () => {
-      if (t.pending > 0) {
-        const ms = performance.now() - t.since;
+      const now = performance.now(), since = oldest(t, now);
+      if (since !== null) {
+        const ms = now - since;
         if (ms < SHOW_AFTER_MS && !shown.current) return;
         shown.current = true;
         clearTimeout(hide);
@@ -70,15 +86,15 @@ export function LoadBar() {
   }, []);
 
   if (!state.on) return null;
-  const color = "var(--brand, #034f72)";
+  const label = state.done ? "Done" : state.secs < 2 ? "Loading" : state.secs < 15 ? `Loading · ${state.secs}s` : `Still working · ${state.secs}s`;
   return (
-    <div role="status" aria-live="polite" style={{ position: "fixed", inset: "0 0 auto 0", zIndex: 9999, pointerEvents: "none", opacity: state.done ? 0 : 1, transition: "opacity .4s ease .1s" }}>
-      <div style={{ height: 3, width: "100%", transformOrigin: "left", transform: `scaleX(${state.fill / 100})`, background: color, transition: "transform .25s ease-out", boxShadow: `0 0 8px ${color}` }} />
-      <div style={{ position: "absolute", top: 10, left: "50%", transform: "translateX(-50%)", display: "flex", alignItems: "center", gap: 10, padding: "6px 12px", borderRadius: 999, background: "color-mix(in srgb, var(--surface, #fff) 92%, transparent)", color: "var(--ink, #0f172a)", font: "500 12.5px/1 system-ui, sans-serif", boxShadow: "0 6px 20px -8px rgba(0,0,0,.35)", backdropFilter: "blur(6px)" }}>
-        <span style={{ position: "relative", width: 90, height: 6, borderRadius: 99, background: "color-mix(in srgb, var(--ink, #0f172a) 12%, transparent)", overflow: "hidden" }}>
-          <span style={{ position: "absolute", inset: 0, transformOrigin: "left", transform: `scaleX(${state.fill / 100})`, background: color, transition: "transform .25s ease-out" }} />
-        </span>
-        <span style={{ fontVariantNumeric: "tabular-nums" }}>{state.done ? "Done" : `Loading… ${state.secs}s`}</span>
+    <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 top-0 z-[9999] transition-opacity duration-300" style={{ opacity: state.done ? 0 : 1 }}>
+      <div className="h-[2px] w-full origin-left bg-brand transition-transform duration-300 ease-out" style={{ transform: `scaleX(${state.fill / 100})` }} />
+      <div className="absolute left-1/2 top-2.5 flex -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-surface/95 py-1.5 pl-2 pr-3 text-[12.5px] font-medium text-ink-2 shadow-pop backdrop-blur">
+        {state.done
+          ? <svg viewBox="0 0 16 16" className="size-3.5 text-low" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="M3.5 8.5l3 3 6-7" /></svg>
+          : <span className="size-3.5 animate-spin rounded-full border-2 border-line border-t-brand" aria-hidden />}
+        <span className="num">{label}</span>
       </div>
     </div>
   );

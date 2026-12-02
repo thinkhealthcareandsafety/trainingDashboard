@@ -1,6 +1,7 @@
 import "server-only";
 import { db } from "./db";
 import type { ZItem } from "./zoho";
+import type { ShipLite } from "./poIntake";
 import { type AccCustomer, type AccInvoice, type Finance, type Marks, cleanFinance, cleanMarks, groupByCustomer, isOverdue } from "./accountsRules";
 import { piOf } from "./invoiceConverterRules";
 
@@ -9,7 +10,7 @@ import { piOf } from "./invoiceConverterRules";
  * so opening the page costs no Zoho call. What's marked here lives in MongoDB only:
  *  - accountsInvoices { _id: invoice id, delivered, doneOn, submitted, emailed, epd, by, at }
  *  - accountsFinance  { _id: customer id, name, phone, email, by, at }
- * Delivery dates come from SureShip (its kept copy, read again at most every 30 min) when a shipment carries the invoice
+ * Delivery dates come from SureShip (its kept copy, never waited for) when a shipment carries the invoice
  * or its PI; a date typed here wins. Goods vs service: from Zoho Analytics' copy of the invoice lines (training items =
  * service, "completed" instead of "delivered").
  */
@@ -42,16 +43,21 @@ async function serviceInvoices(ids: Set<string>): Promise<Set<string>> {
   }
 }
 
+async function keptShipments(): Promise<ShipLite[]> {
+  return ((await (await db()).collection<{ _id: string; list?: ShipLite[] }>("kv").findOne({ _id: "sureship_ships" }))?.list) ?? [];
+}
+
 export async function accountsBoard(): Promise<{ customers: AccCustomer[] }> {
   const today = istToday();
   const rows = (await (await db()).collection<SalesRow>("salesDocs").find({ kind: "invoices", "row.status": { $in: ["overdue", "partially_paid"] } }, { projection: { id: 1, row: 1 } }).toArray())
     .filter((r) => isOverdue(r.row, today));
   const ids = rows.map((r) => String(r.id));
-  const { refreshShipments } = await import("./sureship");
   const [marks, finance, ships, services] = await Promise.all([
     (await marksCol()).find({ _id: { $in: ids } }).toArray(),
     (await financeCol()).find({}).toArray(),
-    refreshShipments().catch(() => []),
+    // SureShip's kept copy only, never a fresh read: SureShip sleeps on Render and can take a minute to wake (owner, 2 Dec:
+    // "the loader is mega stuck"). Logistics Follow-ups keeps the copy fresh.
+    keptShipments(),
     serviceInvoices(new Set(ids)),
   ]);
   const markOf = new Map(marks.map((m) => [m._id, m]));

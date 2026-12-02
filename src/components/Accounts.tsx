@@ -57,7 +57,7 @@ export function Accounts() {
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <input className={`${inputCls} !h-9 min-w-0 max-w-xs flex-1 text-[14px]`} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search customer, invoice, finance person" aria-label="Search overdue invoices" />
-        {res && !res.error && <span className="text-[13px] text-muted"><b className="font-semibold text-high">{count.toLocaleString("en-IN")} overdue</b> · {fmtINR(owed, true)} · {shown.length} customers</span>}
+        {res && !res.error && <span className="text-[14px] text-muted"><b className="font-semibold text-ink">{count.toLocaleString("en-IN")} overdue</b> · {fmtINR(owed, true)} · {shown.length} customers</span>}
         {error && <span className="text-[13px] font-medium text-high">{error}</span>}
       </div>
       {!res ? <p className="py-10 text-center text-[14px] text-muted">Reading the invoices…</p>
@@ -74,12 +74,12 @@ function Customer({ c, onOpen, onFinance }: { c: AccCustomer; onOpen: (i: AccInv
     <section className="rounded-2xl border border-line bg-surface p-3">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
         <div className="min-w-0">
-          <h2 className="truncate text-[15px] font-semibold text-ink" title={c.name}>{c.name}</h2>
-          <p className="text-[12.5px] text-muted"><b className="num font-semibold text-high">{fmtINR(c.owed)}</b> overdue · {c.invoices.length} {c.invoices.length === 1 ? "invoice" : "invoices"}</p>
+          <h2 className="truncate text-[16px] font-semibold text-ink" title={c.name}>{c.name}</h2>
+          <p className="text-[13.5px] text-muted"><b className="num font-semibold text-ink">{fmtINR(c.owed)}</b> overdue · {c.invoices.length} {c.invoices.length === 1 ? "invoice" : "invoices"}</p>
         </div>
         <div className="w-full max-w-xs sm:w-auto"><FinanceLine f={c.finance} onSave={onFinance} /></div>
       </div>
-      <div className="mt-2 grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(9.5rem,1fr))]">
+      <div className="mt-2 grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(11rem,1fr))]">
         {c.invoices.map((i) => <Chip key={i.id} i={i} onClick={() => onOpen(i)} />)}
       </div>
     </section>
@@ -120,12 +120,12 @@ function FinanceLine({ f, onSave }: { f?: Finance; onSave: (f: Finance) => Promi
 /** An invoice number to click: how late it is, and a dot each for delivered, submitted and emailed. */
 function Chip({ i, onClick }: { i: AccInvoice; onClick: () => void }) {
   const late = lateBy(i.due);
-  const dot = (on: boolean, label: string) => <span className={`size-1.5 rounded-full ${on ? "bg-low" : "bg-line-strong"}`} title={`${label}: ${on ? "yes" : "not yet"}`} />;
+  const dot = (on: boolean, label: string) => <span className={`size-2 rounded-full ${on ? "bg-low" : "bg-line-strong"}`} title={`${label}: ${on ? "yes" : "not yet"}`} />;
   return (
-    <button type="button" onClick={onClick} className="press rounded-lg border border-line bg-surface-2/60 px-2.5 py-2 text-left hover:border-line-strong hover:bg-surface-2">
-      <span className="num block truncate text-[13.5px] font-semibold text-ink">{i.number}</span>
-      <span className="mt-0.5 flex items-center justify-between gap-2">
-        <span className={`text-[11.5px] font-semibold ${late ? "text-high" : "text-muted"}`}>{late ? `${late} d late` : day(i.date)}</span>
+    <button type="button" onClick={onClick} className="press rounded-xl border border-line bg-surface-2/60 px-3 py-2.5 text-left hover:border-line-strong hover:bg-surface-2">
+      <span className="num block truncate text-[15.5px] font-semibold text-ink">{i.number}</span>
+      <span className="mt-1 flex items-center justify-between gap-2">
+        <span className={`text-[13px] ${late > 60 ? "font-semibold text-medium" : "text-ink-2"}`}>{late ? `${late} d late` : day(i.date)}</span>
         <span className="inline-flex items-center gap-1" aria-hidden>{dot(i.delivered, i.kind === "service" ? "Completed" : "Delivered")}{dot(i.submitted, "Submitted")}{dot(i.emailed, "Emailed")}</span>
       </span>
     </button>
@@ -164,12 +164,12 @@ function Details({ c, i, error, onMark, onFinance, onClose }: { c: AccCustomer; 
         {row("Finance contact", <FinanceLine f={c.finance} onSave={onFinance} />)}
         {row("Invoice number", <span className="num font-semibold">{i.number}</span>)}
         {row("Invoice date", day(i.date))}
-        {row("Due date", <>{i.due ? day(i.due) : "—"}{late > 0 && <span className="ml-2 rounded-full bg-high-bg px-2 py-0.5 text-[12px] font-semibold text-high">{late} days late</span>}</>)}
+        {row("Due date", <>{i.due ? day(i.due) : "—"}{late > 0 && <span className="ml-2 rounded-full bg-medium-bg px-2 py-0.5 text-[12.5px] font-semibold text-medium">{late} days late</span>}</>)}
       </dl>
       <div className="mt-3 grid grid-cols-3 gap-2">
         {money("Billed", i.total)}
         {money("Payment done", Math.max(0, i.total - i.balance), "text-low")}
-        {money("Remaining payment", i.balance, "text-high")}
+        {money("Remaining payment", i.balance, "text-medium")}
       </div>
       <p className={`${section} mt-4`}>Status</p>
       <div className="mt-1.5 divide-y divide-line rounded-xl border border-line px-3">
