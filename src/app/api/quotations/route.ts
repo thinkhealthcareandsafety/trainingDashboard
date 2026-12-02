@@ -22,7 +22,7 @@ import { sendTsMail, tsMailOn } from "@/lib/totalSupplyMail";
 import { WORKDRIVE_LINK, WORKDRIVE_SCOPES, connectWorkdrive, goodWdId, parseWdPath, workdriveFolder, workdriveInfo, workdrivePdf } from "@/lib/workdrive";
 import { type Coordinator, coordinatorRecipients, isTrainingOnly, readCoordinator, toTrainingQuote } from "@/lib/trainingManager";
 import { passwordForEmail } from "@/lib/portalAuth";
-import { portalTemplates } from "@/lib/templateStore";
+import { portalTemplates, tsBankDetails } from "@/lib/templateStore";
 import { declineLink, loginBoxHtml, trainingLink } from "@/lib/portalEmail";
 import { portalBase } from "@/lib/portalHost";
 import { declineKeyFor, markLoginSent } from "@/lib/portalTrainings";
@@ -296,7 +296,7 @@ export async function GET(request: Request) {
       const m = parseMarkups(r.lines.map((l) => l.percent).join(","), e.line_items?.length ?? 0);
       if (!m) return Response.json({ error: `${r.mainNumber} has changed since, so this PDF can't be made again exactly` }, { status: 409 });
       const day = new Date(Date.parse(r.at) + 5.5 * 3600_000).toISOString().slice(0, 10);
-      return new Response(Buffer.from(await tsQuotePdf(buildTsQuote(e, m, r._id, day))), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${r._id}.pdf"`, "Cache-Control": "private, no-store" } });
+      return new Response(Buffer.from(await tsQuotePdf(buildTsQuote(e, m, r._id, day), { bank: await tsBankDetails() })), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${r._id}.pdf"`, "Cache-Control": "private, no-store" } });
     }
 
     // Total Supply quotation (owner, 5 Nov): the prices to show in the email step, and the PDF to look at. Nothing is saved or numbered yet.
@@ -309,7 +309,7 @@ export async function GET(request: Request) {
       if (q.get("tsPdf")) {
         const m = parseMarkups(q.get("m"), count);
         if (!m) return Response.json({ error: "These prices don't match the quotation any more" }, { status: 400 });
-        return new Response(Buffer.from(await tsQuotePdf(buildTsQuote(e, m, number, istToday()))), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${number}.pdf"`, "Cache-Control": "private, no-store" } });
+        return new Response(Buffer.from(await tsQuotePdf(buildTsQuote(e, m, number, istToday()), { bank: await tsBankDetails() })), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${number}.pdf"`, "Cache-Control": "private, no-store" } });
       }
       const t = buildTsQuote(e, rollMarkups(count), number, istToday());
       return Response.json({
@@ -870,7 +870,7 @@ async function sendTotalSupply(form: FormData, me: { id: string; name: string })
     await sendTsMail({
       to, cc, subject: swap(subject), html: swap(body),
       attachments: [
-        { filename: `${number}.pdf`, content: Buffer.from(await tsQuotePdf(quote)), contentType: "application/pdf" },
+        { filename: `${number}.pdf`, content: Buffer.from(await tsQuotePdf(quote, { bank: await tsBankDetails() })), contentType: "application/pdf" },
         ...(await Promise.all(files.map(async (f) => ({ filename: f.name, content: Buffer.from(await f.arrayBuffer()), contentType: f.type || undefined })))),
       ],
     });

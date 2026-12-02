@@ -78,7 +78,13 @@ function catalogue(): TemplateEntry[] {
     key: `pi:${t.id}`, group: "pi", label: t.label, subject: t.subject, body: t.body, builtin: { subject: t.subject, body: t.body },
     vars: PI_VARS, choices: false, adminOnly: false, note: t.note,
   }));
-  return [...quote("quote", TEMPLATES), ...topics, ...quote("ts", TS_TEMPLATES), ...pi, ...signs, ...portal, ...flows];
+  // The bank details on Total Supply's quotation PDF (owner, 2 Dec: like the sales order). Typed here by Admin, never in
+  // the code (the repo is public). Blank = the PDF leaves the block out.
+  const tsPdf: TemplateEntry = {
+    key: TS_BANK_KEY, group: "ts", label: "Quotation PDF: bank details", subject: null, body: "", builtin: { subject: null, body: "" },
+    vars: [], choices: false, adminOnly: true, note: "Printed at the bottom left of every Total Supply quotation PDF, line by line, e.g. \"Bank Details:\" then the bank, name, account number, IFSC and branch. Admin only.",
+  };
+  return [...quote("quote", TEMPLATES), ...topics, ...quote("ts", TS_TEMPLATES), tsPdf, ...pi, ...signs, ...portal, ...flows];
 }
 
 const flowOf = (key: string) => { const m = key.match(/^(\w+):(\d+)$/); return m && MAIL_DEFAULTS[m[1]] ? { id: m[1], step: Number(m[2]) } : null; };
@@ -108,6 +114,12 @@ export async function templateOverrides(): Promise<TemplateOverrides> {
   const out: TemplateOverrides = {};
   for (const d of await (await col()).find({}).toArray()) if (/^(quote|ts|topic|sign):/.test(d._id) && typeof d.body === "string") out[d._id] = { ...(d.subject ? { subject: d.subject } : {}), body: d.body };
   return out;
+}
+
+const TS_BANK_KEY = "tspdf:bank";
+/** The bank details for Total Supply's quotation PDF ("" until Admin types them on Templates). */
+export async function tsBankDetails(): Promise<string> {
+  return (await (await col()).findOne({ _id: TS_BANK_KEY }))?.body ?? "";
 }
 
 /** The Training Manager login's wording (saved, or built in). */

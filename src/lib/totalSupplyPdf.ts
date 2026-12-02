@@ -1,5 +1,5 @@
 import { PDFDocument, type PDFFont, type PDFImage, type PDFPage, StandardFonts, rgb } from "pdf-lib";
-import { TS, type TsLine, type TsQuote, amountInWords } from "./totalSupply";
+import { TS, type TsLine, type TsQuote } from "./totalSupply";
 import { TS_LOGO, TS_STAMP } from "./totalSupplyAssets";
 
 /*
@@ -59,30 +59,28 @@ function wrap(font: PDFFont, raw: string, size: number, width: number): string[]
 }
 
 type Column = { key: string; width: number; align: "left" | "right" | "center"; head: string; group?: string };
-const taxCols = (name: string, key: string, each: number): Column[] => [
-  { key: `${key}Pct`, width: each * 0.42, align: "right", head: "%", group: name },
-  { key: `${key}Amt`, width: each * 0.58, align: "right", head: "Amt", group: name },
-];
-function columns(mode: TsQuote["taxMode"]): Column[] {
-  const taxes = mode === "intra" ? [...taxCols("CGST", "a", 74), ...taxCols("SGST", "b", 74)] : mode === "inter" ? taxCols("IGST", "a", 88) : [];
+// Like the owner's Total Supply sales order (2 Dec): #, Item & Description, HSN/SAC, Qty, Rate, Amount; the taxes are in the totals.
+function columns(): Column[] {
   const fixed: Column[] = [
-    { key: "n", width: 20, align: "center", head: "#" },
-    { key: "hsn", width: 44, align: "left", head: "HSN/SAC" },
-    { key: "qty", width: 38, align: "right", head: "Qty" },
-    { key: "rate", width: 56, align: "right", head: "Rate" },
-    { key: "amount", width: 64, align: "right", head: "Amount" },
+    { key: "n", width: 22, align: "center", head: "#" },
+    { key: "hsn", width: 64, align: "left", head: "HSN/SAC" },
+    { key: "qty", width: 50, align: "right", head: "Qty" },
+    { key: "rate", width: 64, align: "right", head: "Rate" },
+    { key: "amount", width: 76, align: "right", head: "Amount" },
   ];
-  const used = [...fixed, ...taxes].reduce((n, c) => n + c.width, 0);
-  return [fixed[0], { key: "item", width: WIDTH - used, align: "left", head: "Item & Description" }, ...fixed.slice(1, 4), ...taxes, fixed[4]];
+  const used = fixed.reduce((n, c) => n + c.width, 0);
+  return [fixed[0], { key: "item", width: WIDTH - used, align: "left", head: "Item & Description" }, ...fixed.slice(1)];
 }
 
 async function picture(pdf: PDFDocument, base64: string): Promise<PDFImage | null> {
   if (!base64) return null;
-  const bytes = Buffer.from(base64, "base64");
+  // A fresh copy: pdf-lib's JPEG reader looks at the whole underlying buffer, and a pooled Buffer starts mid-way ("SOI not found").
+  const bytes = new Uint8Array(Buffer.from(base64, "base64"));
   return bytes[0] === 0x89 ? pdf.embedPng(bytes) : pdf.embedJpg(bytes);
 }
 
-export async function tsQuotePdf(q: TsQuote): Promise<Uint8Array> {
+/** `bank`: the bank details block (Templates → Total Supply, Admin; kept out of the public code). Blank = left out. */
+export async function tsQuotePdf(q: TsQuote, extra: { bank?: string } = {}): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
   pdf.setTitle(q.number);
   pdf.setAuthor(TS.name);
@@ -90,7 +88,6 @@ export async function tsQuotePdf(q: TsQuote): Promise<Uint8Array> {
   pdf.setProducer(TS.name);
   const regular = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
-  const italic = await pdf.embedFont(StandardFonts.HelveticaBoldOblique);
   const [logo, stamp] = await Promise.all([picture(pdf, TS_LOGO), picture(pdf, TS_STAMP)]);
 
   let page!: PDFPage;
@@ -159,7 +156,7 @@ export async function tsQuotePdf(q: TsQuote): Promise<Uint8Array> {
   vline(mid, partyTop, y);
 
   // Items
-  const cols = columns(q.taxMode);
+  const cols = columns();
   const xOf = (i: number) => LEFT + cols.slice(0, i).reduce((n, c) => n + c.width, 0);
   const tableHead = () => {
     const tall = cols.some((c) => c.group);
@@ -179,13 +176,7 @@ export async function tsQuotePdf(q: TsQuote): Promise<Uint8Array> {
     y -= h;
     hline(y);
   };
-  const cellsOf = (l: TsLine, n: number): Record<string, string> => {
-    const half = l.gst / 2, each = l.tax / 2;
-    return {
-      n: String(n), hsn: l.hsn, qty: money(l.qty), rate: money(l.rate), amount: money(l.amount),
-      ...(q.taxMode === "intra" ? { aPct: `${half}%`, aAmt: money(each), bPct: `${half}%`, bAmt: money(each) } : q.taxMode === "inter" ? { aPct: `${l.gst}%`, aAmt: money(l.tax) } : {}),
-    };
-  };
+  const cellsOf = (l: TsLine, n: number): Record<string, string> => ({ n: String(n), hsn: l.hsn, qty: money(l.qty), rate: money(l.rate), amount: money(l.amount) });
   const nextTablePage = () => { newPage(); y = TOP; tableHead(); };
   tableHead();
   const itemW = cols[1].width - 8;
@@ -222,7 +213,7 @@ export async function tsQuotePdf(q: TsQuote): Promise<Uint8Array> {
     closeRow(segTop, y);
   });
 
-  // Totals on the right; words, notes and terms on the left.
+  // Totals on the right; bank details and terms on the left (owner's sales order, 2 Dec).
   const totals: [string, string, boolean?][] = [["Sub Total", money(q.subTotal)]];
   if (q.discount) totals.push([`Discount(${money(q.discountPercent)}%)`, `(-) ${money(q.discount)}`]);
   for (const t of q.taxes) totals.push([t.label, money(t.amount)]);
@@ -232,22 +223,17 @@ export async function tsQuotePdf(q: TsQuote): Promise<Uint8Array> {
   totals.push(["Total", `Rs.${money(q.total)}`, true]);
   const leftW = WIDTH * 0.53;
   const rightX = LEFT + WIDTH * 0.56;
-  const wordsLines = wrap(italic, amountInWords(q.total), 8, leftW - 10);
-  const notesLines = wrap(regular, TS.notes, 8, leftW - 10);
-  const blockH = Math.max(totals.length * 14 + 150, 26 + wordsLines.length * ROW + 22 + notesLines.length * ROW + 40);
+  const bankLines = (extra.bank ?? "").trim() ? wrap(regular, extra.bank!.trim(), 8, leftW - 10) : [];
+  const blockH = Math.max(totals.length * 14 + 150, 26 + bankLines.length * ROW + 50);
   if (y - blockH < BOTTOM) { newPage(); y = TOP; hline(y); }
   const blockTop = y;
-  let ly = y - 14;
-  text("Total In Words", LEFT + 6, ly);
-  ly -= ROW + 1;
-  for (const l of wordsLines) { text(l, LEFT + 6, ly, { font: italic }); ly -= ROW; }
-  ly -= 8;
-  text("Notes", LEFT + 6, ly, { color: GREY });
-  ly -= ROW + 1;
-  for (const l of notesLines) { text(l, LEFT + 6, ly); ly -= ROW; }
-  ly -= 8;
+  let ly = y - 24;
+  for (const l of bankLines) { text(l, LEFT + 6, ly); ly -= ROW; }
+  if (bankLines.length) ly -= 12;
   text("Terms & Conditions", LEFT + 6, ly, { color: GREY });
   ly -= ROW + 1;
+  text(`Payment: ${TS.terms}`, LEFT + 6, ly);
+  ly -= ROW;
   text(TS.shipping, LEFT + 6, ly);
   let ty = y - 12;
   const valueW = 76;
