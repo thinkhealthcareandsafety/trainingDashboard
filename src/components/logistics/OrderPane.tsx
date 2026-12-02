@@ -86,6 +86,7 @@ export function OrderPane({ po, canMake, needItems, items, onChange, sureshipUrl
               {menu && (
                 <div className="absolute right-0 z-20 mt-1 w-56 rounded-xl bg-surface py-1 shadow-pop" onMouseLeave={() => setMenu(false)}>
                   {src.kind !== "zoho" && <button type="button" onClick={() => { setMenu(false); void act("reread", { action: "reread" }); }} className="block w-full px-3 py-2 text-left text-[13px] text-ink hover:bg-surface-2">Read the PO file again</button>}
+                  {src.kind !== "zoho" && po.ai && po.ai.state !== "due" && <button type="button" onClick={() => { setMenu(false); void act("ai", { action: "aiRead", again: true }); }} className="block w-full px-3 py-2 text-left text-[13px] text-ink hover:bg-surface-2">Read it fully again (Claude)</button>}
                   <button type="button" onClick={() => { setMenu(false); if (po.hidden || confirm("Remove this order from the list? (Removed brings it back.)")) void act("hide", { action: "hide", hide: !po.hidden }); }} className="block w-full px-3 py-2 text-left text-[13px] text-high hover:bg-high-bg">{po.hidden ? "Bring back" : "Remove from the list"}</button>
                 </div>
               )}
@@ -104,8 +105,10 @@ export function OrderPane({ po, canMake, needItems, items, onChange, sureshipUrl
           {po.quote && <a href={zohoUrl("estimate", po.quote.id)} target="_blank" rel="noreferrer" className="num text-ink-2 hover:underline">{po.quote.number}</a>}
           {src.kind !== "zoho" && <a href={po.hasPdf ? `${API}?pdf=${po._id}` : `${API}?text=${po._id}`} target="_blank" rel="noreferrer" className="text-brand hover:underline">PO file</a>}
           <span className="text-muted">{src.kind === "mail" ? `from ${src.from} · ${when(src.at)}` : src.kind === "zoho" ? "from Zoho Books" : `added by ${src.by}`}</span>
-          {po.look === "due" && <span className="rounded-full bg-info-bg px-2 py-0.5 text-[12px] font-semibold text-info">Scan, reading…</span>}
+          {po.look === "due" && po.ai?.state !== "due" && <span className="rounded-full bg-info-bg px-2 py-0.5 text-[12px] font-semibold text-info">Scan, reading…</span>}
+          {(po.ai?.state === "due" || busy === "ai") && <span className="rounded-full bg-info-bg px-2 py-0.5 text-[12px] font-semibold text-info">Reading the PO…</span>}
         </div>
+        <FromPo po={po} />
       </div>
 
       <Progress at={at} bad={stage === "attention"} />
@@ -197,5 +200,32 @@ function StepForm({ step, label, po, busy, onDone }: { step: PoStep; label: stri
         placeholder={step === "packing" ? "Note (optional): boxes, weight…" : step === "courier" ? "Note (optional): courier, pickup time…" : "Note (optional)"} />
       <button type="submit" disabled={busy} className={mainBtn}>{busy ? <Busy text="Saving…" /> : `Done: ${label}`}</button>
     </form>
+  );
+}
+
+/**
+ * What Claude read off the PO (owner, 2 Dec: customer, GST number, item – price, payment terms) and what doesn't match
+ * Zoho: the GST number against the customer's, prices against the picked quotation's. Little text; only what matters.
+ */
+function FromPo({ po }: { po: PoView }) {
+  if (po.ai?.state === "failed") return <p className="text-[12.5px] text-muted">Couldn&apos;t read the whole PO ({po.ai.error}). Items below are from the quick reading.</p>;
+  const r = po.ai?.state === "done" ? po.ai.read : undefined;
+  if (!r) return null;
+  const c = po.check;
+  const warn = "rounded-md bg-medium-bg px-2 py-1 text-[12.5px] text-medium";
+  return (
+    <div className="space-y-1.5 text-[13px]">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        {r.buyer.name && <span><span className="text-muted">Buyer</span> <span className="text-ink">{r.buyer.name}</span></span>}
+        {r.buyer.gstin
+          ? <span><span className="text-muted">GST</span> <span className="num text-ink">{r.buyer.gstin}</span>{!c?.gst && po.customerGst ? <span className="text-low"> ✓ matches Zoho</span> : null}</span>
+          : <span className="text-muted">No GST number on the PO</span>}
+        {r.total !== null && <span><span className="text-muted">Total</span> <span className="num text-ink">₹{r.total.toLocaleString("en-IN")}</span></span>}
+      </div>
+      <p><span className="text-muted">Payment</span> <span className="text-ink">{r.paymentTerms || "not mentioned on the PO"}</span></p>
+      {r.remarks && <p className="text-ink-2"><span className="text-muted">Remarks</span> {r.remarks}</p>}
+      {c?.gst && <p className={warn}>GST number differs: the PO says {c.gst.po}, Zoho has {c.gst.zoho} for this customer.</p>}
+      {c?.prices.map((x, i) => <p key={i} className={warn}>{x.text}: PO price ₹{x.po.toLocaleString("en-IN")}, quotation ₹{x.quote.toLocaleString("en-IN")}</p>)}
+    </div>
   );
 }

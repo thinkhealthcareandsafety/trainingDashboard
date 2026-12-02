@@ -3,7 +3,8 @@ import { createHash } from "crypto";
 import { Binary } from "mongodb";
 import { db } from "./db";
 import { candidates, memoryKey, type CatalogItem, type Memory } from "./boq";
-import { type PoLine, type PoStep, type QuoteForMatch, type QuoteHit, type ShipLite, type StepMark, PO_STEPS, guessCustomer, poDateOf, poFromFileName, poLines, rankQuotes, shipmentsOf, stepOf } from "./poIntake";
+import { type PoLine, type PoStep, type QuoteForMatch, type QuoteHit, type ShipLite, type StepMark, PO_STEPS, guessCustomer, lineId, poDateOf, poFromFileName, poLines, rankQuotes, shipmentsOf, stepOf } from "./poIntake";
+import { type PoAi, customerByGstin } from "./poReadRules";
 import type { ZItem } from "./zoho";
 import { type SsHit, ssCandidates, ssGuess } from "./sureshipStock";
 
@@ -39,8 +40,10 @@ export type PoDoc = {
   poDate?: string;
   customerId?: string;
   customerName?: string;
-  /** How the customer was found: by email, company domain, name on the PO, or picked by someone. */
-  customerHow?: "email" | "domain" | "name" | "picked";
+  /** How the customer was found: by email, company domain, name on the PO, the GST number on it, or picked by someone. */
+  customerHow?: "email" | "domain" | "name" | "gst" | "picked";
+  /** Claude's full reading of the PO (owner, 2 Dec): customer, GST number, items and prices, payment terms. */
+  ai?: PoAi;
   lines: PoLine[];
   /** Case 1: our quotation it answers (picked); case 2: the quotation made from it. */
   quote?: { id: string; number: string; made: boolean; sent: boolean; at: string; by: string };
@@ -82,21 +85,34 @@ async function readPdf(bytes: Uint8Array, mime = "application/pdf"): Promise<{ t
 }
 
 async function customersLite() {
-  return (await (await db()).collection<{ _id: string; name?: string; email?: string }>("zohoCustomers").find({}, { projection: { name: 1, email: 1 } }).toArray())
-    .map((c) => ({ id: String(c._id), name: String(c.name ?? ""), email: c.email ? String(c.email) : undefined })).filter((c) => c.name);
+  return (await (await db()).collection<{ _id: string; name?: string; email?: string; gst?: string }>("zohoCustomers").find({}, { projection: { name: 1, email: 1, gst: 1 } }).toArray())
+    .map((c) => ({ id: String(c._id), name: String(c.name ?? ""), email: c.email ? String(c.email) : undefined, gst: c.gst ? String(c.gst) : undefined })).filter((c) => c.name);
 }
+/** A new PO waits for Claude's reading when it's switched on (ANTHROPIC_API_KEY set). */
+const aiStart = async (): Promise<{ ai?: PoAi }> => ((await import("./poRead")).poReadOn() ? { ai: { state: "due" } } : {});
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
-/** Fills what the text tells: PO number and date, the customer (unless picked), the items (picks kept). */
+/**
+ * Fills what the PO tells: PO number and date, the customer (unless picked), the items (picks kept). Claude's reading,
+ * when there is one, comes first: its PO number / date, the customer by the GST number on the PO (else by the buyer's
+ * name), and its lines with prices; the text patterns are the fallback.
+ */
 async function understand(doc: Omit<PoDoc, "_id"> & { _id?: string }, from = ""): Promise<void> {
   const { poFromText } = await import("./invoiceConverterRules");
-  if (!doc.poNumber) doc.poNumber = (poFromText(doc.text) || poFromFileName(doc.fileName, doc.text)).slice(0, 60);
-  doc.poDate = doc.poDate ?? poDateOf(doc.text);
+  const r = doc.ai?.state === "done" ? doc.ai.read : undefined;
+  if (!doc.poNumber) doc.poNumber = (r?.poNumber.trim() || poFromText(doc.text) || poFromFileName(doc.fileName, doc.text)).slice(0, 60);
+  doc.poDate = doc.poDate ?? (r && DAY.test(r.poDate) ? r.poDate : poDateOf(doc.text));
   if (doc.customerHow !== "picked") {
-    const c = guessCustomer(from, doc.text, await customersLite());
+    const customers = await customersLite();
+    const byGst = r ? customerByGstin(r.buyer.gstin, customers) : null;
+    const c = byGst ? { id: byGst.id, name: byGst.name, how: "gst" as const } : guessCustomer(from, r ? `${r.buyer.name}\n${doc.text}` : doc.text, customers);
     if (c) Object.assign(doc, { customerId: c.id, customerName: c.name, customerHow: c.how });
   }
   const kept = new Map(doc.lines.filter((l) => l.picked).map((l) => [l.text.toLowerCase(), l]));
-  const read = poLines(doc.text).map((l) => kept.get(l.text.toLowerCase()) ?? { ...l });
+  const found = r?.lines.length
+    ? r.lines.filter((l) => l.description.trim()).map((l, i) => ({ id: lineId(l.description, i + 1), text: l.description.trim().slice(0, 300), qty: l.qty, ...(l.unit ? { unit: l.unit.slice(0, 20) } : {}), rate: l.rate }))
+    : poLines(doc.text);
+  const read = found.map((l) => kept.get(l.text.toLowerCase()) ?? { ...l });
   const handAdded = doc.lines.filter((l) => l.id.startsWith("hand:"));
   doc.lines = await matchLines([...read, ...handAdded]);
 }
@@ -215,7 +231,7 @@ export async function checkPoMail(force = false): Promise<{ added: number; looke
         const { text, look } = await readPdf(bytes, mime);
         const doc: PoDoc = {
           _id: newId(), source: source(a.id), fileName: a.name.slice(0, 200), size: bytes.length, pdf: new Binary(Buffer.from(bytes)), mime, hash,
-          text, look, poNumber: "", lines: [], steps: { received: { at, by: "po@ email" } }, createdAt: now(),
+          text, look, poNumber: "", lines: [], steps: { received: { at, by: "po@ email" } }, createdAt: now(), ...(await aiStart()),
         };
         await understand(doc, m.fromAddress);
         await (await pos()).insertOne(doc);
@@ -227,7 +243,7 @@ export async function checkPoMail(force = false): Promise<{ added: number; looke
         if (text.length > 40) {
           const doc: PoDoc = {
             _id: newId(), source: source(""), fileName: `Email: ${m.subject || "(no subject)"}`.slice(0, 200), size: 0, text, look: "no",
-            poNumber: "", lines: [], steps: { received: { at, by: "po@ email" } }, createdAt: now(),
+            poNumber: "", lines: [], steps: { received: { at, by: "po@ email" } }, createdAt: now(), ...(await aiStart()),
           };
           await understand(doc, m.fromAddress);
           await (await pos()).insertOne(doc);
@@ -256,7 +272,7 @@ export async function addPoUpload(file: File, by: string): Promise<string> {
   if (twin) throw new Error(`This PO is already here${twin.customerName ? ` (${twin.customerName}` : " ("}${twin.poNumber ? `, PO ${twin.poNumber}` : ""}, ${twin.fileName}).`);
   const mime = isPdf ? "application/pdf" : mimeOf(file.name);
   const { text, look } = await readPdf(bytes, mime);
-  const doc: PoDoc = { _id: newId(), source: { kind: "upload", by }, fileName: file.name.slice(0, 200), size: bytes.length, pdf: new Binary(Buffer.from(bytes)), mime, hash, text, look, poNumber: "", lines: [], steps: { received: { at: now(), by } }, createdAt: now() };
+  const doc: PoDoc = { _id: newId(), source: { kind: "upload", by }, fileName: file.name.slice(0, 200), size: bytes.length, pdf: new Binary(Buffer.from(bytes)), mime, hash, text, look, poNumber: "", lines: [], steps: { received: { at: now(), by } }, createdAt: now(), ...(await aiStart()) };
   await understand(doc);
   await (await pos()).insertOne(doc);
   return doc._id;
@@ -265,9 +281,11 @@ export async function addPoUpload(file: File, by: string): Promise<string> {
 /* ---------------- The page ---------------- */
 
 /** onHand: SureShip's count (`ss` says which of her items), null = unknown; `ssTop`: hers to pick from when no clear match. */
+/** What the PO's Claude reading doesn't share with Zoho: its GSTIN vs the customer's, its prices vs the picked quote's. */
+export type PoCheckView = import("./poReadRules").PoCheck;
 export type PoLineView = PoLine & { itemName?: string; onHand: number | null; service?: boolean; unitRate?: number; ss?: SsView; ssTop?: SsChoice[]; ssNone?: boolean };
 /** `ships`: the order's SureShip shipments (by its PI, or an invoice made from it). */
-export type PoView = Omit<PoDoc, "pdf" | "text" | "lines"> & { lines: PoLineView[]; step: PoStep | "done"; hasPdf: boolean; textLength: number; ships: ShipLite[] };
+export type PoView = Omit<PoDoc, "pdf" | "text" | "lines"> & { lines: PoLineView[]; step: PoStep | "done"; hasPdf: boolean; textLength: number; ships: ShipLite[]; check?: PoCheckView; customerGst?: string };
 
 /** Each PI's invoice numbers (an invoice's reference names its PI). */
 async function invoicesByPi(): Promise<Map<string, string[]>> {
@@ -462,7 +480,21 @@ export async function poList(showHidden = false): Promise<PoView[]> {
   const [ships, piInv] = withPi ? await Promise.all([refreshShipments().catch(() => [] as ShipLite[]), invoicesByPi()]) : [[] as ShipLite[], new Map<string, string[]>()];
   const lens = new Map((await (await pos()).aggregate<{ _id: string; n: number }>([{ $match: { _id: { $in: docs.map((d) => d._id) } } }, { $project: { n: { $strLenCP: { $ifNull: ["$text", ""] } } } }]).toArray()).map((x) => [x._id, x.n]));
   const byId = new Map(items.map((i) => [i.id, i]));
+  // Checks against Zoho for orders Claude has read (owner, 2 Dec): GSTIN vs the customer's, prices vs the picked quote's.
+  const { poChecks } = await import("./poReadRules");
+  const readOnes = docs.filter((d) => d.ai?.state === "done" && d.ai.read);
+  const gstOf = new Map(readOnes.length ? (await (await db()).collection<{ _id: string; gst?: string }>("zohoCustomers").find({ _id: { $in: readOnes.map((d) => d.customerId ?? "").filter(Boolean) } }, { projection: { gst: 1 } }).toArray()).map((c) => [String(c._id), c.gst ?? ""]) : []);
+  const checks = new Map<string, PoCheckView>();
+  for (const d of readOnes) {
+    let ql: { itemId: string; rate?: number }[] | null = null;
+    if (d.quote && !d.pi) {
+      const row = await (await db()).collection<QuoteRow>("salesDocs").findOne({ _id: `estimates:${d.quote.id}` }, { projection: { lmt: 1, "row.last_modified_time": 1 } });
+      ql = await quoteLines(d.quote.id, String(row?.lmt ?? row?.row.last_modified_time ?? "")).catch(() => null);
+    }
+    checks.set(d._id, poChecks({ gstin: d.ai!.read!.buyer.gstin, lines: d.lines }, d.customerId ? gstOf.get(d.customerId) : undefined, ql));
+  }
   return docs.map((d) => ({
+    ...(checks.has(d._id) ? { check: checks.get(d._id), customerGst: d.customerId ? gstOf.get(d.customerId) || undefined : undefined } : {}),
     ...d,
     hasPdf: d.size > 0,
     textLength: lens.get(d._id) ?? 0,
@@ -618,6 +650,33 @@ export async function poText(id: string): Promise<string> {
 export async function isDuePo(id: string): Promise<boolean> {
   return (await (await pos()).findOne({ _id: id }, { projection: { look: 1 } }))?.look === "due";
 }
+/**
+ * Claude reads the PO (one per request: a read takes 10–30 s; the page asks for the next). What it found replaces the
+ * pattern reading: PO number and date, customer (by GST number), lines and prices; a scan needs no browser reading after.
+ * A failed read keeps the old reading and says why; "Read again" asks for another try.
+ */
+export async function readPoAi(id: string, again = false): Promise<PoAi> {
+  const d = await one(id);
+  if (d.ai?.state === "done" && !again) return d.ai;
+  const { poReadOn, readPoWithClaude } = await import("./poRead");
+  if (!poReadOn()) throw new Error("Full PO reading isn't switched on (ANTHROPIC_API_KEY isn't set on Vercel).");
+  try {
+    const file = d.pdf ? { bytes: new Uint8Array(d.pdf.buffer), mime: d.mime ?? "application/pdf" } : null;
+    const read = await readPoWithClaude(file, file ? "" : d.text);
+    d.ai = { state: "done", at: now(), read };
+    if (read.poNumber.trim()) d.poNumber = read.poNumber.trim().slice(0, 60);
+    if (DAY.test(read.poDate)) d.poDate = read.poDate;
+    if (d.look === "due") d.look = "done";
+    await understand(d, d.source.kind === "mail" ? d.source.from : "");
+  } catch (e) {
+    d.ai = { state: "failed", at: now(), error: (e instanceof Error ? e.message : String(e)).slice(0, 300) };
+    console.error(`[logistics po] Claude reading ${d.fileName}: ${d.ai.error}`);
+  }
+  const { _id, pdf: _p, ...rest } = d; void _p;
+  await (await pos()).updateOne({ _id }, { $set: rest });
+  return d.ai;
+}
+
 /** The words a browser read off the scan's first page (null = it couldn't): the PO is understood again. */
 export async function savePoPicture(id: string, words: string | null): Promise<void> {
   const d = await one(id);
@@ -720,8 +779,8 @@ async function quoteLines(id: string, lmt: string): Promise<QuoteForMatch["lines
   const database = await db();
   const cache = database.collection<{ _id: string; lmt: string; lines: QuoteForMatch["lines"] }>("logiQuoteLines");
   const kept = await cache.findOne({ _id: id });
-  if (kept && kept.lmt === lmt) return kept.lines;
-  type Li = { item_id?: string; name?: string; quantity?: number };
+  if (kept && kept.lmt === lmt && (!kept.lines.length || kept.lines[0].rate !== undefined)) return kept.lines;
+  type Li = { item_id?: string; name?: string; quantity?: number; rate?: number };
   let li: Li[] | undefined;
   for (const c of ["salesDetails", "zohoDocs"]) {
     const d = await database.collection<{ _id: string; lmt?: string; doc?: { line_items?: Li[]; last_modified_time?: string } }>(c).findOne({ _id: `estimates:${id}` });
@@ -731,7 +790,7 @@ async function quoteLines(id: string, lmt: string): Promise<QuoteForMatch["lines
     const { booksApi } = await import("./quotations");
     li = ((await booksApi("GET", `/estimates/${id}`)).estimate as { line_items?: Li[] } | undefined)?.line_items ?? [];
   }
-  const lines = li.map((l) => ({ itemId: String(l.item_id ?? ""), name: String(l.name ?? ""), qty: Number(l.quantity) || 0 }));
+  const lines = li.map((l) => ({ itemId: String(l.item_id ?? ""), name: String(l.name ?? ""), qty: Number(l.quantity) || 0, rate: Number(l.rate) || 0 }));
   await cache.replaceOne({ _id: id }, { lmt, lines }, { upsert: true });
   return lines;
 }
@@ -842,7 +901,11 @@ export async function makePi(id: string, me: { id: string; name: string }, finan
     if (d.quote.made) { const { setQuoteStatus } = await import("./quotations"); await setQuoteStatus(d.quote.id, "accepted").catch(() => {}); }
     const items = ((await (await kv()).findOne({ _id: "zoho_items" })) as { items?: ZItem[] } | null)?.items ?? [];
     const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
-    const draft = await convertToPerforma(d.quote.id, null, itemSets(items).training, today, await salespersonFor(me), fin.finance);
+    // Claude's reading of the PO fills the PI too: its prices per matched item and its payment terms (owner, 2 Dec).
+    const r = d.ai?.state === "done" ? d.ai.read : undefined;
+    const { paymentDaysOf } = await import("./poReadRules");
+    const fromPo = r ? { rates: new Map(d.lines.filter((l) => l.itemId && l.rate !== null && l.rate > 0).map((l) => [l.itemId as string, l.rate as number])), paymentTerms: r.paymentTerms.trim().slice(0, 500), paymentDays: paymentDaysOf(r) } : null;
+    const draft = await convertToPerforma(d.quote.id, null, itemSets(items).training, today, await salespersonFor(me), fin.finance, fromPo);
     if (d.customerId) await recordFinance(d.customerId, fin.finance, me.name).catch(() => {});
     let poAttached = false;
     if (d.pdf) {

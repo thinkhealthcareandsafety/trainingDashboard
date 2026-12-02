@@ -236,7 +236,7 @@ export function CustomerRow({ po, canMake, onPick, onNew }: { po: PoView; canMak
     if (!form) setForm(await fetch(`${API}?customerForm=1`).then((r) => r.json() as Promise<CustomerFormRes>).catch(() => null));
   };
   const locked = Boolean(po.quote || po.pi);
-  const how = po.customerHow === "email" ? "from the sender's email" : po.customerHow === "domain" ? "from the sender's company email" : po.customerHow === "name" ? "from the name on the PO — check it" : po.customerHow === "picked" ? (po.source.kind === "zoho" ? "" : "picked") : "";
+  const how = po.customerHow === "email" ? "from the sender's email" : po.customerHow === "domain" ? "from the sender's company email" : po.customerHow === "name" ? "from the name on the PO — check it" : po.customerHow === "gst" ? "by the GST number on the PO" : po.customerHow === "picked" ? (po.source.kind === "zoho" ? "" : "picked") : "";
   return (
     <div className="flex flex-wrap items-center gap-2 text-[13.5px]">
       {!editing ? <>

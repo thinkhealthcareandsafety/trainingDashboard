@@ -45,7 +45,10 @@ function toDraft(so: Z, trainingIds: Set<string>): PiDraft {
  * PO date / number and Product Type filled; the training's date, place and headcount in the Notes; the finance person
  * (owner, 2 Dec: required in Zoho), which the caller found (the customer's last one) or was given.
  */
-export async function convertToPerforma(estimateId: string, proposal: Proposal | null, trainingIds: Set<string>, today: string, salesperson?: string, finance?: { name: string; phone: string; email: string } | null): Promise<PiDraft> {
+/** What a PO read by Claude adds to its PI (owner, 2 Dec: "fill the PI"): its prices per item, its payment terms. */
+export type FromPo = { rates: Map<string, number>; paymentTerms: string; paymentDays: number | null };
+
+export async function convertToPerforma(estimateId: string, proposal: Proposal | null, trainingIds: Set<string>, today: string, salesperson?: string, finance?: { name: string; phone: string; email: string } | null, po?: FromPo | null): Promise<PiDraft> {
   const e = (await booksApi("GET", `/estimates/${estimateId}`)).estimate as Z | undefined;
   if (!e) throw new Error("Zoho Books didn't give the quotation");
   const d = acceptDefaults(proposal, today, finance);
@@ -54,7 +57,8 @@ export async function convertToPerforma(estimateId: string, proposal: Proposal |
     ...(str(li.name) ? { name: str(li.name) } : {}),
     ...(str(li.description) ? { description: str(li.description) } : {}),
     quantity: d.trainingQty && trainingIds.has(str(li.item_id)) ? d.trainingQty : num(li.quantity),
-    rate: num(li.rate),
+    // The PO's own price for the item, when the PO gives one (else the quote's).
+    rate: po?.rates.get(str(li.item_id)) ?? num(li.rate),
     ...(str(li.tax_id) ? { tax_id: str(li.tax_id) } : {}),
     ...(str(li.discount) && str(li.discount) !== "0" ? { discount: str(li.discount) } : {}),
     ...(str(li.hsn_or_sac) ? { hsn_or_sac: str(li.hsn_or_sac) } : {}),
@@ -78,7 +82,8 @@ export async function convertToPerforma(estimateId: string, proposal: Proposal |
     ...(num(e.shipping_charge) ? { shipping_charge: num(e.shipping_charge) } : {}),
     ...(num(e.adjustment) ? { adjustment: num(e.adjustment), adjustment_description: str(e.adjustment_description) || "Adjustment" } : {}),
     ...(str(e.terms) ? { terms: str(e.terms) } : {}),
-    notes: [d.note, str(e.notes)].filter(Boolean).join("\n\n"),
+    ...(po && po.paymentDays !== null ? { payment_terms: po.paymentDays, payment_terms_label: po.paymentDays === 0 ? "100% Advance" : `Net ${po.paymentDays}` } : {}),
+    notes: [d.note, po?.paymentTerms ? `Payment terms as per PO: ${po.paymentTerms}` : "", str(e.notes)].filter(Boolean).join("\n\n"),
   };
   const so = (await booksApi("POST", "/salesorders", {}, body)).salesorder as Z | undefined;
   if (!so?.salesorder_id) throw new Error("Zoho Books took the Performa but didn't say which it is. Check Sales Orders in Zoho.");

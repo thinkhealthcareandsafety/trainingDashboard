@@ -121,6 +121,10 @@ export interface ZohoLead {
   lastModified: string;
   type?: string; // cf_type: New Customer / New Reseller / Old Reseller
   sector?: string; // cf_sector
+  /** GSTIN (owner, 2 Dec: a PO's GST number finds its customer). */
+  gst?: string;
+  /** Zoho's payment terms label for the customer, e.g. "100% Advance", "Net 30". */
+  paymentTerms?: string;
 }
 
 /** A Zoho quotation (estimate) containing at least one of the tracked training items. */

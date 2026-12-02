@@ -5,7 +5,7 @@ import { isLogisticsUser } from "@/lib/logistics";
 import { isPoStep } from "@/lib/poIntake";
 import {
   addPoUpload, checkPoMail, createItemForLine, customerSearch, linkSs, newCustomerFor, ssChoices, dropQuote, hidePo, isDuePo, itemChoices, mailState, makePi, makeQuote, markStep,
-  pickQuote, poList, poPdf, poText, orderQuotes, quoteRows, quotesFor, shipTo, startFromQuote, rereadPo, saveLine, savePoPicture, setCustomer, setPoNumber, suggestions,
+  pickQuote, poList, poPdf, poText, orderQuotes, quoteRows, quotesFor, readPoAi, shipTo, startFromQuote, rereadPo, saveLine, savePoPicture, setCustomer, setPoNumber, suggestions,
 } from "@/lib/poIntakeServer";
 
 export const dynamic = "force-dynamic";
@@ -83,7 +83,8 @@ export async function GET(request: Request) {
     if (q.get("look") !== "0") await checkPoMail(false).then((r) => { if (r.added) listCache = null; }).catch((e) => { mailError = e instanceof Error ? e.message : String(e); });
     const [pos, mail] = await Promise.all([poList(q.get("hidden") === "1"), mailState()]);
     const sureship = { ...(await sureshipInfo()), url: SURESHIP_URL, canConnect: isAdmin(me) };
-    const body = { pos, mail: { ...mail, ...(mailError ? { error: mailError } : {}) }, sureship };
+    const { poReadOn } = await import("@/lib/poRead");
+    const body = { pos, mail: { ...mail, ...(mailError ? { error: mailError } : {}) }, sureship, aiOn: poReadOn() };
     if (!mailError) listCache = { key, at: Date.now(), body };
     return json({ ...body, canMake: canConvertInvoices(me) });
   } catch (e) {
@@ -141,6 +142,12 @@ export async function POST(request: Request) {
       if (!(await isDuePo(id))) return json({ ok: true });
       await savePoPicture(id, typeof b.text === "string" ? b.text.slice(0, 60_000) : null);
       return json({ ok: true });
+    }
+    // Claude reads one PO (owner, 2 Dec: full PO reading); the page asks for the next. again = "Read again".
+    if (action === "aiRead") {
+      const ai = await readPoAi(id, b.again === true);
+      listCache = null;
+      return json({ ok: true, state: ai.state, ...(ai.error ? { readError: ai.error } : {}) });
     }
     if (!maker) return json({ error: "Only converter users change POs" }, 403);
     switch (action) {

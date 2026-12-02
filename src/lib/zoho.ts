@@ -558,6 +558,8 @@ function toLead(c: ZRecord): ZohoLead {
     lastModified: isoTime(c.last_modified_time ?? c.created_time),
     type: cf(c, "cf_type"),
     sector: cf(c, "cf_sector"),
+    gst: str(c.gst_no)?.toUpperCase(),
+    paymentTerms: str(c.payment_terms_label),
   };
 }
 

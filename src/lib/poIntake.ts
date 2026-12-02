@@ -87,7 +87,7 @@ export function tidyName(s: string): string {
 }
 const JUNK = /\bof\s*page\b|purchase\s*order\b|delivery\s*date|payment\s*due|page\s*\d+\s*of|^(s\.?\s*no|rate|price|quantity)\b/i;
 
-const lineId = (text: string, n: number) => `${n}:${words(text).slice(0, 6).join("-").slice(0, 60)}`;
+export const lineId = (text: string, n: number) => `${n}:${words(text).slice(0, 6).join("-").slice(0, 60)}`;
 
 /** The PO's item lines, as well as the text allows. */
 export function poLines(text: string): Omit<PoLine, "itemId" | "score" | "picked">[] {
@@ -238,7 +238,7 @@ function bestByName(text: string, customers: CustomerLite[]): { id: string; name
 
 /* ---------------- Which quotation it answers ---------------- */
 
-export type QuoteForMatch = { id: string; number: string; date: string; status: string; total: number; lines: { itemId: string; name: string; qty: number }[] };
+export type QuoteForMatch = { id: string; number: string; date: string; status: string; total: number; lines: { itemId: string; name: string; qty: number; rate?: number }[] };
 export type QuoteHit = QuoteForMatch & { match: number; found: number };
 
 /** How much of a name is on the PO (its words, numbers weighing more). */

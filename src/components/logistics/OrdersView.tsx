@@ -13,7 +13,7 @@ import { OrderPane, Progress } from "./OrderPane";
  * work first) on the left, the chosen order on the right. Every order is shown; the tiles narrow it down.
  */
 
-type Data = { pos: PoView[]; mail: { connected: boolean; at?: string; error?: string }; sureship: Sure; canMake: boolean };
+type Data = { pos: PoView[]; mail: { connected: boolean; at?: string; error?: string }; sureship: Sure; canMake: boolean; aiOn?: boolean };
 type Row = { po: PoView; stage: OrderStage; at: number; date: string };
 
 const TILE: Record<OrderStage, { on: string; off: string; num: string }> = {
@@ -69,10 +69,29 @@ export function OrdersView({ tabs, openFirst }: { tabs?: React.ReactNode; openFi
     return j.items ?? [];
   }, [items]);
 
-  // Scans and photos: their first page is read here, in this browser, one at a time.
+  // Full PO reading (owner, 2 Dec): Claude reads each new PO on the server, one per request, while this page is open.
+  const aiAsked = useRef(new Set<string>());
+  useEffect(() => {
+    const due = (data?.pos ?? []).filter((p) => p.ai?.state === "due" && !aiAsked.current.has(p._id));
+    if (!due.length) return;
+    let stop = false;
+    void (async () => {
+      for (const p of due) {
+        if (stop || !onPage.current) break;
+        aiAsked.current.add(p._id);
+        setNote(`Reading the PO ${p.fileName}…`);
+        await post({ action: "aiRead", id: p._id }).catch(() => null);
+      }
+      setNote("");
+      if (!stop && onPage.current) await load(false);
+    })();
+    return () => { stop = true; };
+  }, [data, load]);
+
+  // Scans and photos: their first page is read here, in this browser, one at a time (only when Claude isn't reading them).
   const read = useRef(new Set<string>());
   useEffect(() => {
-    const due = (data?.pos ?? []).filter((p) => p.look === "due" && p.hasPdf && !read.current.has(p._id));
+    const due = (data?.pos ?? []).filter((p) => p.look === "due" && p.hasPdf && p.ai?.state !== "due" && p.ai?.state !== "done" && !read.current.has(p._id));
     if (!due.length) return;
     let stop = false;
     void (async () => {
