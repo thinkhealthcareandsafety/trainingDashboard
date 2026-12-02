@@ -1,5 +1,59 @@
 # Handoff — ThinkHealth Training Dashboard
 
+## Latest: side session 41, Wed 2 Dec 2026 — read this block first, then the session 42 block below
+
+_Same rules: **push only on "push"; short replies in plain words**; never print or ask for PINs / passwords / App
+Passwords / tokens; never write test data to cardEvents; repo is PUBLIC (no customer data, logins or bank numbers in code
+or tests). Owner: Sumit; Jasmeet (he/him) may type. After a push, tell them **Ctrl+Shift+R**._
+
+**All pushed, last `143f9ba`** (plus this handoff commit). Done today, in order:
+1. **Zia works again.** ZIA_FLOW_URL + ZIA_FLOW_SECRET were missing on the new Vercel project (since the 27 Nov move):
+   re-added + redeployed; the Zoho Flow was a **Draft** → "Apply changes" made it Live. Flow = Webhook → Generate
+   customized response (prompt = Webhook → Prompt) → Send Webhook POST `work.thinkhealth.in/api/zia` (key as a masked
+   query param; body form: quote, text). `713617b` hides **Pull from Zia** in flow mode. `c6e8d52` Zia gets each line's
+   price + GST and answers with a **PRICES block** (`n | qty | unit price`); the email's table is rebuilt from it (totals
+   worked out by us: `ziaEmail`, `splitZiaPrices` in quoteEmails.ts); Zia's own name after "Warm regards," dropped (the
+   signature is always the sender's); a note when the table ≠ the attached Zoho PDF. **Not tried live yet** after push.
+2. **Quotations:** `bde3fe5` **Delete** on a quote's view (asks; deletes in Zoho, then clears it like a Zoho deletion:
+   copies, lists, portal). `a746b4c` clicking a customer / Quote / View opens a **picker** (their quotes newest first from
+   Zoho + "+ New quotation"); New quotation and Same items never save over a draft (only Edit draft / Revise do).
+   `929c4f3` quote form + email step **tidied** (slim notice line, Sales person / Product type / Deal name visible, rest
+   folded into a summary line, descriptions only when present, discount/shipping/adjustment folded, Save draft / Save &
+   email…, unsaved-close confirm; email step: To/Cc rows, template + topics + Zia in one toolbar). `8756d32` window
+   wider/taller, page behind blurred.
+3. **Follow-ups Sales / Fire:** `27a200e` Overdue keeps the whole board (all columns, only overdue invoices shown).
+4. **Logistics Orders:** `5e80bfa` Zoho PIs with no real PO number (Verbal / blank) are **not listed** (kept in
+   `logiPos` so their quotes don't show as Waiting for PO): 512 → 76 orders. Courier updates in plain words (`cpText`).
+5. **Total Supply** (owner's other company; a second quotation for the same items, each price +1–15%):
+   - `03a53e8` sender is now **quotations.totalsupply@gmail.com**. Owner said they'd make its App Password and set
+     **TS_GMAIL_APP_PASSWORD** on Vercel — **check the Total Supply page's tag says "Gmail connected"**.
+   - `9711c9b` **Sales → Total Supply** page (`/total-supply`, `components/TotalSupply.tsx`, API `?tsList=1`,
+     `?tsRecordPdf=<number>`): every TS quotation sent (`totalSupplyQuotes`), lines, PDF again. Empty until one is sent.
+   - `00ec19e`, `901fe01`, `143f9ba` **TS PDF like the owner's Total Supply sales order** (`D:\All data\Database\Workspace\
+     TOTAL SUPPLY\SALES\...`): their logo + round stamp (in `totalSupplyAssets.ts`, taken from those PDFs), simple item
+     table, totals with taxes, bank details + terms bottom left, no Powered by Zoho; page 2 = the old terms page (owner
+     didn't object). **Bank details live in the DB** as Templates entry `tspdf:bank` (Admin only; saved 2 Dec, logged) —
+     never in code. Fixed a real bug: a pooled Buffer made pdf-lib fail on the logo ("SOI not found").
+   - **Not yet done:** a real Total Supply send (owner to test once Gmail is connected).
+6. **Not code:** filled the owner's Zoho Sheet (hotel contacts, resource `6z0zq…` Sheet1 H:K from Sheet2) through the
+   master-sheet connection (digital@). Zoho Sheet API limit hit after ~120 single-cell writes → use `worksheet.csvdata.set`
+   with `ignore_empty: "true"` for batches. Training write-up doc made in Claude Docs ("How trainings work in the Training
+   Manager", with a flow chart) — https://claude.ai/artifact/AWxr8nkkCURt6wECe3AtW1.
+
+**Open / catch up on:**
+1. **Total Supply:** Gmail connected? Then one test send to the owner's own email; check the PDF and the record on the page.
+2. **Zia price table:** try "5% more" on Dashboard Testing; the PDF still has Zoho's prices — owner may want Zia's
+   changes written to the Zoho quote too (asked, no answer; it changes the real quote, so ask first).
+3. **SureShip on every PO** (owner: "i want more of this in every po"): of 76 real-PO orders, 23 have a timeline, 32 are
+   invoiced but SureShip has no live shipment for them (archived there, or never booked), 21 not invoiced. Asked: bring in
+   SureShip's **archived** shipments (`refreshShipments` drops `isArchived`) and/or more detail per timeline — no answer yet.
+4. **Mini PC / DSC signer** (section below): auto-login (netplwiz; regedit `PasswordLess\Device\DevicePasswordLessBuildVersion`
+   = 0 if the tick box is missing), sleep off, BIOS AC recovery, then a sign test — postponed twice.
+5. Vercel: **SESSION_SECRET** is still missing on the new project (people may be signed out on each deploy?) — check.
+6. Repo still PUBLIC — remind the owner to make it private (would also let bank details etc. live in code safely).
+
+---
+
 ## Start of the next session (42) — read this block first
 
 _Written Tue 1 Dec 2026, end of session 41 (30 Nov–1 Dec). Owner: Sumit; Jasmeet Singh (he/him) may be typing. Rules:
