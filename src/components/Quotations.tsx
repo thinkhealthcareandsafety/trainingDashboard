@@ -233,7 +233,7 @@ export function Quotations() {
       )}
       {quoting && res && createPortal(<QuotePopup customer={quoting.c} fresh={quoting.fresh} fromId={quoting.fromId} mode={quoting.mode} live={res.live} onClose={(sent) => { setQuoting(null); if (sent) setTick((t) => t + 1); }} />, document.body)}
       {picking && <QuotePicker customer={picking} viewOnly={viewOnly} onClose={() => setPicking(null)} onOpen={(id) => { setViewing({ c: picking, id }); setPicking(null); }} onNew={() => { setQuoting({ c: picking, fresh: true }); setPicking(null); }} />}
-      {viewing && <QuoteView customer={viewing.c} id={viewing.id} viewOnly={viewOnly} onClose={() => setViewing(null)} onNew={(mode) => { const c = viewing.c, id = viewing.id; setViewing(null); setQuoting(mode === "fresh" ? { c, fresh: true } : { c, fresh: false, fromId: id, mode }); }} />}
+      {viewing && <QuoteView customer={viewing.c} id={viewing.id} viewOnly={viewOnly} live={Boolean(res?.live)} onClose={() => setViewing(null)} onNew={(mode) => { const c = viewing.c, id = viewing.id; setViewing(null); setQuoting(mode === "fresh" ? { c, fresh: true } : { c, fresh: false, fromId: id, mode }); }} />}
       {starting && res && createPortal(<NewQuote res={res} onPick={(c) => { setStarting(false); setQuoting({ c, fresh: true }); }} onClose={() => setStarting(false)} />, document.body)}
       {connecting && res && createPortal(<ConnectBooks scopes={res.scopes} onClose={(ok) => { setConnecting(false); if (ok) setTick((t) => t + 1); }} />, document.body)}
     </div>
@@ -1881,8 +1881,9 @@ function QuotePicker({ customer, viewOnly, onClose, onOpen, onNew }: { customer:
   );
 }
 
-function QuoteView({ customer, id, viewOnly = false, onClose, onNew }: { customer: Customer; id: string; viewOnly?: boolean; onClose: () => void; onNew: (mode: "copy" | "revise" | "fresh") => void }) {
+function QuoteView({ customer, id, viewOnly = false, live, onClose, onNew }: { customer: Customer; id: string; viewOnly?: boolean; live: boolean; onClose: () => void; onNew: (mode: "copy" | "revise" | "fresh") => void }) {
   const [q, setQ] = useState<QuoteViewData | null>(null);
+  const [resend, setResend] = useState(false); // Resend email (owner, 3 Dec): a quotation already sent, emailed again
   const [choosing, setChoosing] = useState(false);
   const [mail, setMail] = useState(false); // Shikha's Check mail (owner, 30 Nov)
   // Delete in Zoho and here (owner, 2 Dec): asks first, then the quote is gone everywhere.
@@ -1965,6 +1966,7 @@ function QuoteView({ customer, id, viewOnly = false, onClose, onNew }: { custome
             <a className={btn.ghost} href={q.url} target="_blank" rel="noreferrer">Open in Zoho Books</a>
             {q.emails.some((m) => m.mine) && <button className={btn.ghost} onClick={() => setMail(true)}>Check mail</button>}
             {draft && !viewOnly && <button className={btn.ghost} onClick={() => onNew("revise")}>Edit draft and email…</button>}
+            {!draft && !viewOnly && <button className={btn.ghost} onClick={() => setResend(true)}>✉ Resend email…</button>}
             {!viewOnly && <button className={btn.danger} onClick={() => { setDelErr(""); setDel("ask"); }}>Delete</button>}
             {!viewOnly && <button className={`${btn.primary} ml-auto`} onClick={() => setChoosing(true)}>New quotation for this customer</button>}
           </div>
@@ -1978,6 +1980,7 @@ function QuoteView({ customer, id, viewOnly = false, onClose, onNew }: { custome
               </div>
             </div>
           </Modal>
+          {resend && createPortal(<ResendEmail customer={customer} q={q} live={live} onClose={(sent) => { setResend(false); if (sent) loadView(); }} />, document.body)}
           {/* Check mail (owner, 30 Nov): the emails Shikha sent on this quotation, as they went. */}
           <Modal open={mail} onClose={() => setMail(false)} title={`Your email${q.emails.filter((m) => m.mine).length > 1 ? "s" : ""} for ${q.number}`} size="xl">
             <div className="space-y-4">
@@ -2014,5 +2017,44 @@ function QuoteView({ customer, id, viewOnly = false, onClose, onNew }: { custome
         </div>
       )}
     </Modal>
+  );
+}
+
+/**
+ * Resend email (owner, 3 Dec: "an option to resend email for quotations which are already sent once"): the same email
+ * step as a new quotation's (template, To / Cc, brochures, Total Supply too), for the quotation as it is in Zoho. Zoho
+ * emails it again; it shows in Sent details like any other.
+ */
+function ResendEmail({ customer, q, live, onClose }: { customer: Customer; q: QuoteViewData; live: boolean; onClose: (sent: boolean) => void }) {
+  useNoPageScroll();
+  const { toast } = useStore();
+  const { member } = useSession();
+  const [items, setItems] = useState<Item[] | null>(null);
+  useEffect(() => { loadItems().then(setItems); }, []);
+  const groupOf = useMemo(() => new Map((items ?? []).map((i) => [i.name.trim().toLowerCase(), i.group ?? null])), [items]);
+  const compose: QuoteEmailInput = {
+    company: customer.name, number: q.number, total: q.total, expiry: q.expiry, salesperson: q.salesperson,
+    signer: member && !isAdmin(member) ? member.name : null, contact: null,
+    lines: q.lines.map((l) => ({ name: l.name, qty: l.qty, group: groupOf.get(l.name.trim().toLowerCase()) ?? null, rate: l.rate, gst: l.gst })),
+  };
+  return (
+    <div className="fade-in fixed inset-0 z-[80] grid place-items-center bg-black/40 p-3 backdrop-blur-sm" onMouseDown={() => onClose(false)}>
+      <div role="dialog" aria-label={`Resend ${q.number}`} className="modal-in flex max-h-[96vh] min-h-[min(82vh,48rem)] w-full min-w-0 max-w-[96rem] flex-col rounded-2xl bg-surface shadow-pop" onMouseDown={(e) => e.stopPropagation()}>
+        <div className="flex items-start justify-between gap-3 px-6 pt-5">
+          <div className="min-w-0">
+            <p className="text-[13px] font-semibold uppercase tracking-wide text-muted">Resend {q.number}</p>
+            <h3 className="truncate text-[21px] font-bold tracking-tight text-ink" title={customer.name}>{customer.name}</h3>
+          </div>
+          <button className={btn.quiet} onClick={() => onClose(false)} aria-label="Close">✕</button>
+        </div>
+        {!items ? <p className="px-6 py-10 text-center text-[15px] text-muted">Getting the items…</p> : (
+          <EmailStep key={q.id} quote={{ estimateId: q.id, number: q.number }} live={live} customerId={customer.id} known={[]} compose={compose}
+            onContact={(p) => toast({ text: p.existed ? `${p.email} was already on ${customer.name}` : `${p.email} added to ${customer.name} in Zoho Books` })}
+            onBack={() => onClose(false)}
+            onTsSent={(number, list, err) => toast({ text: err ? `Total Supply's quotation didn't go: ${err}` : `Total Supply ${number} also emailed to ${list}` })}
+            onSent={(list, from) => { celebrate(from); toast({ text: `${q.number} emailed again to ${list}` }); onClose(true); }} />
+        )}
+      </div>
+    </div>
   );
 }
