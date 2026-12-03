@@ -4,6 +4,7 @@ import * as XLSX from "xlsx";
 import { db } from "./db";
 import { type ZItem, fetchItems, itemImage } from "./zoho";
 import { addPictures } from "./xlsxPictures";
+import { kvDoc } from "./cachedRead";
 import {
   type BoqSheet, type CatalogItem, type Memory, type NewItem, type PricePoint, type QuoteLine,
   SURE, buildQuote, candidates, latestPrices, lineAmount, memoryKey, newItemGroups, priceFor, quoteByDefault, sheetLines, totals,
@@ -32,7 +33,7 @@ export function readWorkbook(bytes: Uint8Array): BoqSheet[] {
 }
 
 export async function catalog(): Promise<CatalogItem[]> {
-  const items = (((await (await db()).collection<{ _id: string; items?: ZItem[] }>("kv").findOne({ _id: "zoho_items" }))?.items) ?? []);
+  const items = (((await kvDoc<{ items?: ZItem[] }>("zoho_items"))?.items) ?? []);
   return items.map((i) => ({ id: i.id, name: i.name, rate: i.rate, unit: i.unit, gst: i.gst, active: i.active, service: i.service }));
 }
 

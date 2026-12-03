@@ -3,7 +3,7 @@ import { after } from "next/server";
 import type { AedInvoice, PipelineDoc, Training, ZohoInvoice, ZohoLead, ZohoPayment, ZohoPI, ZohoQuote } from "./types";
 import { fiscalYearStart, syncWindowStart, ymd } from "./dates";
 import { db, mongoConfigured } from "./db";
-import { readAll } from "./cachedRead";
+import { kvDoc, readAll, readChanged } from "./cachedRead";
 import { bump, localVersion } from "./changes";
 import { checkGratitudeReplies } from "./gratitudeReplies";
 import { checkAedReplies } from "./aedReplies";
@@ -285,7 +285,7 @@ export async function putZohoDoc(kind: Kind, d: ZDoc): Promise<void> {
   const id = docIdOf(kind, d);
   const key = `${kind}:${id}`;
   if (String(d.status) === "void") { await docs.deleteOne({ _id: key }); return; }
-  const sets = itemSets((((await (await kv()).findOne({ _id: "zoho_items" }))?.items) as ZItem[]) ?? []);
+  const sets = itemSets((((await kvDoc<{ items?: ZItem[] }>("zoho_items"))?.items) as ZItem[]) ?? []);
   const { training, aed } = classify(kind, d, sets);
   if (!training && !aed) return; // not a document this copy keeps
   await docs.replaceOne({ _id: key }, { kind, id, lmt: lmtOf(d), date: String(d.date), status: String(d.status), training, aed, doc: d }, { upsert: true });
@@ -618,9 +618,10 @@ async function readSnapshot(): Promise<Snapshot | null> {
     const [customers, docs, pays, items, users] = await Promise.all([
       // Customers rarely change between syncs: download them only when they did (cachedRead.ts, 27 Oct).
       readAll<ZohoLead>("zohoCustomers").then((r) => r.docs),
-      (await col<StoredDoc>("zohoDocs")).find({}).toArray(),
+      // Only the documents that changed since this server last read them (cachedRead.ts readChanged, 3 Dec).
+      readChanged<StoredDoc>("zohoDocs"),
       (await col<StoredPayments>("zohoPayments")).find({}).toArray(),
-      (await kv()).findOne({ _id: "zoho_items" }),
+      kvDoc<{ items?: ZItem[] }>("zoho_items"),
       (await kv()).findOne({ _id: "zoho_users" }),
     ]);
     const snap: Snapshot = {

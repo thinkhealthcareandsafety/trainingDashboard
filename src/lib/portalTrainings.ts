@@ -14,6 +14,7 @@ import { type InvoiceLite, certDay, indiaDayOf, paidInFull, portalCertNumber } f
 import { goodSamaritanNumber } from "./goodSamaritan";
 import type { GoodSamaritanRow } from "./zohoSheet";
 import { DESIGNS, type DesignId, designFor } from "./certificates";
+import { kvDoc } from "./cachedRead";
 
 /*
  * The trainings on the Training Manager portal (docs/TRAINING_MANAGER_PLAN.md steps 4–7), for the signed-in coordinator,
@@ -38,6 +39,8 @@ export type TrainingDoc = {
   declineKey?: string;
   /** The quote as Zoho had it, read when it wasn't in our hourly copy yet (owner, 12 Nov: a new quote didn't show). */
   quoteDoc?: Record<string, unknown>;
+  /** When Zoho last couldn't give that quote (asked again after 6 h). */
+  quoteMissingAt?: string;
   /** The key in the fixed attendance QR (owner, 13 Nov); made once the training is confirmed; New QR replaces it. */
   attendKey?: string;
   /** Start training / End training per day (owner, 13 Nov): attendance and the quiz run only while a session does. */
@@ -100,21 +103,26 @@ async function quotes(ids: Set<string>): Promise<Map<string, TrainingQuote>> {
   return out;
 }
 
-const trainingItems = async () => itemSets(((await (await db()).collection<{ _id: string; items?: ZItem[] }>("kv").findOne({ _id: "zoho_items" }))?.items) ?? []).training;
+const trainingItems = async () => itemSets(((await kvDoc<{ items?: ZItem[] }>("zoho_items"))?.items) ?? []).training;
 
 /** The quote's snapshot (kept when it wasn't in our copy yet), read from Zoho the first time. null when Zoho can't say. */
-async function snapshot(id: string): Promise<Record<string, unknown> | null> {
+// A quote Zoho couldn't give (deleted, or a passing error) isn't asked for again for this long (3 Dec: four such
+// trainings asked Zoho one after another on every Trainings page load, ~16 s).
+const QUOTE_RETRY_MS = 6 * 3600_000;
+async function snapshot(id: string, known?: TrainingDoc | null): Promise<Record<string, unknown> | null> {
   const col = await trainingsCol();
-  const t = await col.findOne({ _id: id });
+  const t = known === undefined ? await col.findOne({ _id: id }) : known;
   if (t?.quoteDoc) return t.quoteDoc;
   if (!t) return null;
+  if (t.quoteMissingAt && Date.now() - Date.parse(t.quoteMissingAt) < QUOTE_RETRY_MS) return null;
   try {
     const e = (await booksApi("GET", `/estimates/${id}`)).estimate as Record<string, unknown> | undefined;
-    if (!e?.estimate_id) return null;
-    await col.updateOne({ _id: id }, { $set: { quoteDoc: e } });
+    if (!e?.estimate_id) throw new Error("Zoho gave no quote");
+    await col.updateOne({ _id: id }, { $set: { quoteDoc: e }, $unset: { quoteMissingAt: "" } });
     return e;
   } catch (err) {
     console.error("[portal] couldn't read a new quote from Zoho:", err);
+    await col.updateOne({ _id: id }, { $set: { quoteMissingAt: new Date().toISOString() } }).catch(() => {});
     return null;
   }
 }
@@ -123,11 +131,8 @@ async function snapshot(id: string): Promise<Record<string, unknown> | null> {
 export async function newerQuotes(have: Set<string>): Promise<TrainingQuote[]> {
   const training = await trainingItems();
   const out: TrainingQuote[] = [];
-  for (const t of await (await trainingsCol()).find({}).toArray()) {
-    if (have.has(t._id) || !t.coordinator) continue;
-    const doc = await snapshot(t._id);
-    if (doc && isTrainingOnly(doc, training)) out.push(toTrainingQuote(doc, training));
-  }
+  const left = (await (await trainingsCol()).find({}).toArray()).filter((t) => !have.has(t._id) && t.coordinator);
+  for (const doc of await Promise.all(left.map((t) => snapshot(t._id, t)))) if (doc && isTrainingOnly(doc, training)) out.push(toTrainingQuote(doc, training));
   return out;
 }
 

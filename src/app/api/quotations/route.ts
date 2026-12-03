@@ -4,7 +4,7 @@ import { deletedIds, forgetZohoDoc, goneInZoho } from "@/lib/writeThrough";
 import { docsGone } from "@/lib/portalCleanup";
 import { db } from "@/lib/db";
 import { canQuote, canSee, isAdmin, isShikha } from "@/lib/roles";
-import { readAll } from "@/lib/cachedRead";
+import { readAll, kvDoc } from "@/lib/cachedRead";
 import { copyTables } from "@/lib/analytics/source";
 import { day, demandByItem, money, nameKey, onHandByItem } from "@/lib/analytics/build";
 import { type ZItem, brochureIdOf, estimatePdf, itemGst, itemImage, itemSets, zohoGet } from "@/lib/zoho";
@@ -225,7 +225,7 @@ export async function GET(request: Request) {
     if (q.get("items")) {
       // The stock tables are read once per Analytics refresh and already hold Quote Items, so "demand" costs no extra reads.
       const [doc, tables] = await Promise.all([
-        (await db()).collection<{ _id: string; items?: ZItem[] }>("kv").findOne({ _id: "zoho_items" }),
+        kvDoc<{ items?: ZItem[] }>("zoho_items"),
         copyTables(undefined, true).catch(() => null),
       ]);
       const stock = tables ? onHandByItem(tables) : new Map<string, number>();
@@ -244,7 +244,7 @@ export async function GET(request: Request) {
     const brochureOf = q.get("brochureOf");
     if (brochureOf) {
       if (!/^\d+$/.test(brochureOf)) return new Response(null, { status: 400 });
-      const kept = ((await (await db()).collection<{ _id: string; items?: ZItem[] }>("kv").findOne({ _id: "zoho_items" }))?.items ?? []).find((i) => i.id === brochureOf);
+      const kept = ((await kvDoc<{ items?: ZItem[] }>("zoho_items"))?.items ?? []).find((i) => i.id === brochureOf);
       let docId = kept?.brochureId, name = kept?.brochure || "Brochure";
       if (!docId) {
         const { booksApi } = await import("@/lib/quotations");
@@ -802,7 +802,7 @@ async function sendEmail(form: FormData | null, by: string): Promise<Response> {
 async function portalBox(id: string, co: Coordinator): Promise<{ html: string; undo: () => Promise<void> } | null> {
   const [est, doc] = await Promise.all([
     zohoGet<{ estimate?: Record<string, unknown> }>(`/estimates/${id}`),
-    (await db()).collection<{ _id: string; items?: ZItem[] }>("kv").findOne({ _id: "zoho_items" }),
+    kvDoc<{ items?: ZItem[] }>("zoho_items"),
   ]);
   const e = est.estimate;
   const training = itemSets(doc?.items ?? []).training;
@@ -819,7 +819,7 @@ async function portalBox(id: string, co: Coordinator): Promise<{ html: string; u
 async function quoteBrochures(estimateId: string): Promise<{ id: string; name: string; item: string }[]> {
   const [est, doc] = await Promise.all([
     zohoGet<{ estimate?: { line_items?: { item_id?: unknown }[] } }>(`/estimates/${estimateId}`),
-    (await db()).collection<{ _id: string; items?: ZItem[] }>("kv").findOne({ _id: "zoho_items" }),
+    kvDoc<{ items?: ZItem[] }>("zoho_items"),
   ]);
   const byId = new Map((doc?.items ?? []).map((i) => [i.id, i]));
   const out = new Map<string, { id: string; name: string; item: string }>();
@@ -945,7 +945,7 @@ async function quotationView(id: string) {
     zohoGet<{ comments?: ZComment[] }>(`/estimates/${id}/comments`).then((r) => r.comments ?? []).catch(() => [] as ZComment[]),
     d.collection<EmailRecord>("quoteEmailLog").find({ estimateId: id }).sort({ at: -1 }).toArray(),
     d.collection<{ _id: string; coordinator?: { name: string; email: string; phone: string }; rejected?: { at: string; reason: string } }>("portalTrainings").findOne({ _id: id }),
-    d.collection<{ _id: string; items?: ZItem[] }>("kv").findOne({ _id: "zoho_items" }),
+    kvDoc<{ items?: ZItem[] }>("zoho_items"),
   ]);
   // A training quote (any training item) gets the training, certificate and logistics phases in its story.
   const trainingIds = itemSets(itemsDoc?.items ?? []).training;

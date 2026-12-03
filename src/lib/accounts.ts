@@ -5,6 +5,7 @@ import type { ShipLite } from "./poIntake";
 import { type AccCustomer, type AccInvoice, type Finance, type FinanceChoices, type FinanceUse, type Marks, type Note, type NeedFinance, cleanFinance, financeChoicesFrom, piFinanceOf, isFinanceContact, cleanMarks, cleanNote, financeList, groupByCustomer, isOverdue, piFinance, sameAsCurrent, useFinance, zohoCanKeep } from "./accountsRules";
 export type { FinanceChoices, NeedFinance } from "./accountsRules";
 import { piOf } from "./invoiceConverterRules";
+import { kvDoc } from "./cachedRead";
 
 /*
  * Accounts → Overdue invoices (owner, 2 Dec). The invoices come from our copy of Zoho (salesDocs, kept fresh by the sync),
@@ -34,7 +35,7 @@ async function serviceInvoices(ids: Set<string>): Promise<Set<string>> {
     const { copyTables } = await import("./analytics/source");
     const { itemSets } = await import("./zoho");
     const t = await copyTables();
-    const zItems = (((await (await db()).collection<{ _id: string; items?: ZItem[] }>("kv").findOne({ _id: "zoho_items" }))?.items) ?? []);
+    const zItems = (((await kvDoc<{ items?: ZItem[] }>("zoho_items"))?.items) ?? []);
     const training = itemSets(zItems).training;
     const lines = new Map<string, string[]>();
     for (const r of (t.invoiceItems ?? []) as Record<string, string>[]) {
@@ -48,7 +49,7 @@ async function serviceInvoices(ids: Set<string>): Promise<Set<string>> {
 }
 
 async function keptShipments(): Promise<ShipLite[]> {
-  return ((await (await db()).collection<{ _id: string; list?: ShipLite[] }>("kv").findOne({ _id: "sureship_ships" }))?.list) ?? [];
+  return ((await kvDoc<{ list?: ShipLite[] }>("sureship_ships"))?.list) ?? [];
 }
 
 export async function accountsBoard(): Promise<{ customers: AccCustomer[] }> {

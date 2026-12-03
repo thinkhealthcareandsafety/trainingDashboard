@@ -1,5 +1,5 @@
 import { signedInMember, unauthorized } from "@/lib/auth";
-import { db } from "@/lib/db";
+import { readChanged } from "@/lib/cachedRead";
 import { syncWindowStart, ymd } from "@/lib/dates";
 import { type SalesDayRow, daySums, onlySelf } from "@/lib/overviewMath";
 import { canSee, overviewSelf } from "@/lib/roles";
@@ -20,7 +20,9 @@ export async function GET(request: Request) {
   const self = overviewSelf(me);
   try {
     const since = ymd(syncWindowStart(new Date()));
-    const rows = (await (await db()).collection<SalesDayRow>("salesDocs").find({ kind: { $in: ["estimates", "invoices"] } }, { projection: { kind: 1, date: 1, "row.date": 1, "row.status": 1, "row.total": 1, "row.salesperson_name": 1 } }).toArray());
+    // This server's copy of the sales documents, read again only where they changed (3 Dec: was 560 KB a visit).
+    const { salesVersion } = await import("@/lib/salesSync");
+    const rows = (await readChanged<SalesDayRow & { _id: string }>("salesDocs", await salesVersion())).filter((r) => r.kind === "estimates" || r.kind === "invoices");
     const all = daySums(rows, since);
     const today = ymd(new Date(Date.now() + 5.5 * 3600_000));
     return Response.json({ days: self ? onlySelf(all, self, today) : all, since, ...(self ? { self } : {}) }, { headers: { "cache-control": "no-store" } });

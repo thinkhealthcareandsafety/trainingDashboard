@@ -5,6 +5,7 @@ import { syncWindowStart, ymd } from "./dates";
 import { db } from "./db";
 import { localVersion } from "./changes";
 import { type Kind, type ZDoc, type ZItem, KINDS, docIdOf, fetchDetail, fetchInvoicePaymentRows, itemSets, listAll, listChangedSince, lmtOf, pool, toInvoice, toPayments, toPI, toQuote } from "./zoho";
+import { kvDoc, readChanged } from "./cachedRead";
 
 /*
  * The Sales board's copy of Zoho Books (owner, 30 Oct: "a sales dashboard … all items but the training ones"): every
@@ -68,7 +69,7 @@ async function docItems(): Promise<Lines> {
     for (const li of (d.doc?.line_items as ZDoc[]) ?? []) add(d._id, li.item_id);
   return out;
 }
-const fireItemIds = async () => new Set((((await (await kv()).findOne({ _id: "zoho_items" }))?.items as (ZItem & { identifier?: string })[] | undefined) ?? [])
+const fireItemIds = async () => new Set((((await kvDoc<{ items?: ZItem[] }>("zoho_items"))?.items as (ZItem & { identifier?: string })[] | undefined) ?? [])
   .filter((i) => i.identifier?.trim().toLowerCase() === FIRE).map((i) => String(i.id)));
 /** List fields the board uses — the rest of Zoho's list row isn't kept (a whole row is ~1.5 KB; this is ~300 B). */
 const KEEP = ["estimate_id", "salesorder_id", "invoice_id", "estimate_number", "salesorder_number", "invoice_number", "date", "created_time", "last_modified_time",
@@ -108,7 +109,7 @@ async function loadState(): Promise<SalesState> {
 
 /** Document keys ("estimates:<id>") that are training-only, from the Training board's copy (it holds their lines). */
 async function trainingOnly(): Promise<Set<string>> {
-  const items = ((await (await kv()).findOne({ _id: "zoho_items" }))?.items as ZItem[] | undefined) ?? [];
+  const items = ((await kvDoc<{ items?: ZItem[] }>("zoho_items"))?.items as ZItem[] | undefined) ?? [];
   const training = itemSets(items).training;
   const docs = await (await col<TrainingDoc>("zohoDocs")).find({ training: true }, { projection: { kind: 1, id: 1, "doc.line_items.item_id": 1, "doc.line_items.name": 1 } }).toArray();
   const only = new Set<string>();
@@ -205,6 +206,12 @@ export type SalesResponse = { syncedAt: string; windowStart: string; quotes: Zoh
 const SHAPE = 3;
 const G = globalThis as unknown as { __thSales?: { key: string; data: SalesResponse } | null };
 
+/** The Sales copy's version: its sync counter and the dashboard's own writes into it (writeThrough.ts). */
+export async function salesVersion(): Promise<string> {
+  const [state, local] = await Promise.all([loadState(), localVersion().catch(() => 0)]);
+  return `${state.version}|${local}`;
+}
+
 /** The board's data, rebuilt only when the Sales copy (or the Training board's copy, for training-only) changed. */
 export async function salesData(): Promise<SalesResponse> {
   const [state, zoho, za, local] = await Promise.all([loadState(), (await kv()).findOne({ _id: "zoho_state" }, { projection: { version: 1 } }), (await kv()).findOne({ _id: "za_state" }, { projection: { refreshedAt: 1 } }), localVersion().catch(() => 0)]);
@@ -212,9 +219,10 @@ export async function salesData(): Promise<SalesResponse> {
   // dashboard just changed in Zoho and wrote here (writeThrough.ts, live refresh 13 Nov).
   const key = `${SHAPE}|${state.version}|${zoho?.version ?? 0}|${za?.refreshedAt ?? ""}|${local}`;
   if (G.__thSales?.key === key) return { ...G.__thSales.data, syncedAt: state.syncedAt ?? G.__thSales.data.syncedAt };
+  // Only the documents that changed since this server last read them (3 Dec: was the whole 2.4 MB + 0.5 MB each time).
   const [rows, payRows, only, items, fireItems] = await Promise.all([
-    (await col<SalesRow>("salesDocs")).find({}).toArray(),
-    (await col<SalesPays>("salesPayments")).find({}).toArray(),
+    readChanged<SalesRow>("salesDocs", `${state.version}|${local}`),
+    readChanged<SalesPays>("salesPayments", `${state.version}|${local}`),
     trainingOnly(),
     docItems(),
     fireItemIds(),

@@ -7,6 +7,7 @@ import { type PoLine, type PoStep, type QuoteForMatch, type QuoteHit, type ShipL
 import { type PoAi, customerByGstin } from "./poReadRules";
 import type { ZItem } from "./zoho";
 import { type SsHit, ssCandidates, ssGuess } from "./sureshipStock";
+import { kvDoc } from "./cachedRead";
 
 /*
  * Logistics Follow-ups, the server side (poIntake.ts has the rules). A purchase order is kept in `logiPos` with its PDF
@@ -145,7 +146,7 @@ async function understand(doc: Omit<PoDoc, "_id"> & { _id?: string }, from = "")
 /* ---------------- Items ---------------- */
 
 async function catalogFull(): Promise<CatalogItem[]> {
-  const items = (await (await kv()).findOne({ _id: "zoho_items" }) as { items?: ZItem[] } | null)?.items ?? [];
+  const items = (await kvDoc<{ items?: ZItem[] }>("zoho_items") as { items?: ZItem[] } | null)?.items ?? [];
   return items.map((i) => ({ id: i.id, name: i.name, rate: i.rate, unit: i.unit, gst: i.gst, active: i.active, service: i.service }));
 }
 async function memory(): Promise<Map<string, Memory>> {
@@ -560,7 +561,7 @@ export async function quoteRows(orders: { quote?: { id: string } }[]): Promise<O
     const id = String(r["Quote ID"] ?? "");
     if (id) lines.set(id, [...(lines.get(id) ?? []), { productId: String(r["Product ID"] ?? ""), name: String(r["Item Name"] ?? ""), qty: Number(r["Quantity"]) || 0 }]);
   }
-  const zItems = ((await (await kv()).findOne({ _id: "zoho_items" })) as { items?: ZItem[] } | null)?.items ?? [];
+  const zItems = ((await kvDoc<{ items?: ZItem[] }>("zoho_items")) as { items?: ZItem[] } | null)?.items ?? [];
   const training = itemSets(zItems).training;
   return rows.flatMap((r) => {
     const ls = lines.get(String(r.id)) ?? [];
@@ -927,7 +928,7 @@ export async function makePi(id: string, me: { id: string; name: string }, finan
   if (!lock.modifiedCount) throw new Error("The PI is being made already. Refresh in a minute.");
   try {
     if (d.quote.made) { const { setQuoteStatus } = await import("./quotations"); await setQuoteStatus(d.quote.id, "accepted").catch(() => {}); }
-    const items = ((await (await kv()).findOne({ _id: "zoho_items" })) as { items?: ZItem[] } | null)?.items ?? [];
+    const items = ((await kvDoc<{ items?: ZItem[] }>("zoho_items")) as { items?: ZItem[] } | null)?.items ?? [];
     const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
     // Claude's reading of the PO fills the PI too: its prices per matched item and its payment terms (owner, 2 Dec).
     const r = d.ai?.state === "done" ? d.ai.read : undefined;

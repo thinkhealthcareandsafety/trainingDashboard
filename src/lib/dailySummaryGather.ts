@@ -15,6 +15,7 @@ import { marginData } from "./marginServer";
 import { booksApi } from "./quotations";
 import { type ZItem, lmtOf, pool } from "./zoho";
 import { aedData, getSnapshot } from "./zohoSync";
+import { kvDoc } from "./cachedRead";
 
 /*
  * The facts for the daily / monthly summary (dailySummary.ts), each section on its own: one Zoho failure leaves that
@@ -197,7 +198,7 @@ export async function gatherSummary(kind: ReportKind, on: string, withMargin = f
     return docsOf(rows, k, from, on);
   };
 
-  const services = await attempt(errors, "items", async () => new Set(((((await (await db()).collection<{ _id: string; items?: ZItem[] }>("kv").findOne({ _id: "zoho_items" }))?.items) ?? []).filter((i) => i.service).map((i) => i.id))));
+  const services = await attempt(errors, "items", async () => new Set(((((await kvDoc<{ items?: ZItem[] }>("zoho_items"))?.items) ?? []).filter((i) => i.service).map((i) => i.id))));
 
   // The bills and invoices since the GST summary's first day (1 April), read once: the stock lines and the AED section
   // use the month's, the GST summary all of them.

@@ -27,6 +27,8 @@ import { after } from "next/server";
 import { fmtProposalDate, indiaToday } from "@/lib/portalRules";
 import { piTemplate, templateOverrides } from "@/lib/templateStore";
 import { mergeCc, signature } from "@/lib/quoteEmails";
+import { kvDoc } from "@/lib/cachedRead";
+import { getSnapshot } from "@/lib/zohoSync";
 
 export const dynamic = "force-dynamic";
 
@@ -51,7 +53,7 @@ export const dynamic = "force-dynamic";
  *  POST { action: "sendcerts", id }  — email the passed people's certificates not yet sent (a retry: each goes as its person passes)
  *  GET ?cert=<id>&th=<TH001>         — one person's certificate PDF, to check it
  */
-const trainingSet = async () => itemSets(((await (await db()).collection<{ _id: string; items?: ZItem[] }>("kv").findOne({ _id: "zoho_items" }))?.items) ?? []).training;
+const trainingSet = async () => itemSets(((await kvDoc<{ items?: ZItem[] }>("zoho_items"))?.items) ?? []).training;
 const inr = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
 const FROM = "learn@thinkhealth.in";
 
@@ -107,10 +109,13 @@ export async function GET(request: Request) {
       return Response.json({ draft, email: { to, cc, subject: m.subject, text: m.text }, emailedAt: t.confirmed.emailedAt ?? null, live: process.env.VERCEL_ENV === "production" });
     }
     const d = await db();
-    const items = ((await d.collection<{ _id: string; items?: ZItem[] }>("kv").findOne({ _id: "zoho_items" }))?.items) ?? [];
+    const items = ((await kvDoc<{ items?: ZItem[] }>("zoho_items"))?.items) ?? [];
     const training = itemSets(items).training;
-    const docs = await d.collection<{ _id: string; doc: Record<string, unknown> }>("zohoDocs")
-      .find({ kind: "estimates", training: true }, { projection: { doc: 1 } }).toArray();
+    // From this server's copy of Zoho (it reads only what changed, 3 Dec) instead of 1 MB from the database each time.
+    const snap = await getSnapshot();
+    const docs = snap
+      ? snap.docs.filter((x) => x.kind === "estimates" && x.training).map((x) => ({ _id: x._id, doc: x.doc }))
+      : await d.collection<{ _id: string; doc: Record<string, unknown> }>("zohoDocs").find({ kind: "estimates", training: true }, { projection: { doc: 1 } }).toArray();
     const synced = docs.map((x) => x.doc).filter((doc) => isTrainingOnly(doc, training)).map((doc) => toTrainingQuote(doc, training));
     // A training quote emailed since the last hourly sync (owner, 12 Nov: "I added a new quote but don't see it").
     const quotes = [...synced, ...(await newerQuotes(new Set(docs.map((x) => String(x.doc?.estimate_id ?? "")))))].sort(byNewest);
