@@ -365,8 +365,8 @@ export async function importZohoPis(force = false): Promise<number> {
   const col = await pos();
   const have = new Set((await col.find({ "pi.id": { $in: rows.map((r) => String(r.id)) } }, { projection: { "pi.id": 1 } }).toArray()).map((d) => d.pi!.id));
   // Each PI's items (Zoho Analytics' copy, up to 6 hours old): a PI of training items only isn't a shipment.
-  const { copyTables } = await import("./analytics/source");
-  const t = await copyTables().catch(() => null);
+  const { copyTable } = await import("./analytics/source");
+  const t = { salesOrderItems: await copyTable("salesOrderItems").catch(() => undefined) };
   const soItems = new Map<string, { productId: string; qty: number; sub: number }[]>();
   for (const r of (t?.salesOrderItems ?? []) as Record<string, string>[]) {
     const id = String(r["Sales order ID"] ?? "");

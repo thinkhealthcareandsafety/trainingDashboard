@@ -104,6 +104,7 @@ export async function refreshAnalyticsData(by: string): Promise<boolean> {
     memo = null;
     state = null; // this server shows its own refresh at once
     copy = null;
+    single.clear();
   }
   return true;
 }
@@ -126,6 +127,24 @@ export async function copyTables(state?: DataState, withStock = false): Promise<
     for (const d of await col.find({ _id: { $in: STOCK_TABLES } }).toArray()) copy.tables[d._id] = unpack(d);
   }
   return copy.tables;
+}
+
+const single = new Map<TableKey, { refreshedAt: string; rows: Raw[] }>();
+/**
+ * One table of the copy, read alone (3 Dec: Accounts needs only the invoice lines, 0.2 MB, not the whole 2.3 MB copy that
+ * took ~20 s on each new server while the database is throttled). Shares the whole copy when this server already has it.
+ */
+export async function copyTable(name: TableKey): Promise<Raw[] | undefined> {
+  const s = await dataState();
+  const at = s.refreshedAt ?? "";
+  if (copy && copy.refreshedAt === at && copy.tables[name]) return copy.tables[name];
+  const had = single.get(name);
+  if (had && had.refreshedAt === at) return had.rows;
+  const d = await (await db()).collection<TableDoc>(COL).findOne({ _id: name });
+  if (!d) return undefined;
+  const rows = unpack(d);
+  single.set(name, { refreshedAt: at, rows });
+  return rows;
 }
 
 /**

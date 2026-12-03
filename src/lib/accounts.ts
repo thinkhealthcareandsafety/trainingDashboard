@@ -32,13 +32,13 @@ const financeCol = async () => (await db()).collection<FinanceDoc>("accountsFina
 /** Invoice ids whose every line is a training / service item. */
 async function serviceInvoices(ids: Set<string>): Promise<Set<string>> {
   try {
-    const { copyTables } = await import("./analytics/source");
+    const { copyTable } = await import("./analytics/source");
     const { itemSets } = await import("./zoho");
-    const t = await copyTables();
-    const zItems = (((await kvDoc<{ items?: ZItem[] }>("zoho_items"))?.items) ?? []);
-    const training = itemSets(zItems).training;
+    // Only the invoice lines (not the whole Analytics copy), with the item list at the same time.
+    const [invoiceItems, zDoc] = await Promise.all([copyTable("invoiceItems"), kvDoc<{ items?: ZItem[] }>("zoho_items")]);
+    const training = itemSets(zDoc?.items ?? []).training;
     const lines = new Map<string, string[]>();
-    for (const r of (t.invoiceItems ?? []) as Record<string, string>[]) {
+    for (const r of (invoiceItems ?? []) as Record<string, string>[]) {
       const id = String(r["Invoice ID"] ?? "");
       if (ids.has(id)) lines.set(id, [...(lines.get(id) ?? []), String(r["Product ID"] ?? "")]);
     }

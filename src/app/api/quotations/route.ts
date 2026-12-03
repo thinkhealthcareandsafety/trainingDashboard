@@ -5,7 +5,7 @@ import { docsGone } from "@/lib/portalCleanup";
 import { db } from "@/lib/db";
 import { canQuote, canSee, isAdmin, isShikha } from "@/lib/roles";
 import { readAll, kvDoc } from "@/lib/cachedRead";
-import { copyTables } from "@/lib/analytics/source";
+import { copyTable, copyTables } from "@/lib/analytics/source";
 import { day, demandByItem, money, nameKey, onHandByItem } from "@/lib/analytics/build";
 import { type ZItem, brochureIdOf, estimatePdf, itemGst, itemImage, itemSets, zohoGet } from "@/lib/zoho";
 import { GSTIN_RE, fromGstin } from "@/lib/gstin";
@@ -83,7 +83,9 @@ let history: { key: string; map: Map<string, History> } | null = null;
  * deleted since are skipped (owner, 13 Nov), so the customer shows their previous one, or none.
  */
 async function histories(): Promise<Map<string, History>> {
-  const t = await copyTables();
+  // Only the two tables it reads, not the whole copy (3 Dec: 0.3 MB instead of 2.3 MB on each new server).
+  const [quotes, invoices] = await Promise.all([copyTable("quotes"), copyTable("invoices")]);
+  const t = { quotes, invoices };
   const deleted = await deletedIds("estimates");
   const inZoho = await stillInZoho();
   const key = `${t.quotes?.length ?? 0}|${t.invoices?.length ?? 0}|${t.quotes?.[0]?.["Quote ID"] ?? ""}|${deleted.size}|${quoteStatus?.v ?? ""}`;
@@ -179,7 +181,8 @@ const lastQuote = (h: History | undefined, mine: Last | undefined) => (mine && (
  * ("Nikita Shah" / "Nikita shah"): one each, the spelling on most of their quotes.
  */
 async function salespeople(): Promise<string[]> {
-  const t = await copyTables();
+  const [quotes, salespersons] = await Promise.all([copyTable("quotes"), copyTable("salespersons")]);
+  const t = { quotes, salespersons };
   const since = new Date(Date.now() - 365 * 86_400_000).toISOString().slice(0, 10);
   const byId = new Map<string, number>();
   for (const q of t.quotes ?? []) if ((day(q["Quote Date"]) ?? "") >= since && q["Salesperson ID"]) byId.set(q["Salesperson ID"], (byId.get(q["Salesperson ID"]) ?? 0) + 1);
