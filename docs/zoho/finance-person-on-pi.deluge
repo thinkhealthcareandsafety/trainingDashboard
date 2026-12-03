@@ -32,10 +32,15 @@ if(already == false)
 	finance = list();
 	for each  p in people
 	{
+		// "Finance" in Designation (our site saves it there) or in Department (as typed in Zoho).
 		desig = "";
 		if(p.get("designation") != null)
 		{
 			desig = p.get("designation").toString().toLowerCase();
+		}
+		if(p.get("department") != null)
+		{
+			desig = desig + " " + p.get("department").toString().toLowerCase();
 		}
 		if(desig.contains("finance"))
 		{

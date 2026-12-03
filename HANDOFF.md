@@ -1,6 +1,51 @@
 # Handoff — ThinkHealth Training Dashboard
 
-## Latest: session 43, Wed 2 – Thu 3 Dec 2026 — read this block first
+## Latest: session 44, Thu 3 Dec 2026 — read this block first
+
+_Same rules as below (push only on "push"; short plain replies; no secrets printed; no test data in cardEvents; repo
+PUBLIC: made-up data only in code/tests). Jasmeet (he/him) typed most of this session. After a push: **Ctrl+Shift+R**._
+
+**Pushed:** `64f006d` (PO item reading), `8030463` (e-way bill fix), `5c226ec` (Zoho script copy) + this handoff commit
+(with the script's Department update). 481 tests pass.
+
+1. **PO item reading** (`poIntake.ts` `poLines` split into `numberedRows` + `looseRows`, the numbered rows win unless clearly
+   fewer are priced; `unglue` pulls apart glued figures / "Rs11,800.00" / "2 NOSPhilips" and blanks dates; SAP rows 10/20/30;
+   GST-inclusive amounts in `qtyRate`; out-of-order columns (exact only); a row's price line first; "Note:" kept inside a
+   row; header not found in long T&C sentences; repeated copies of the PO deduped; sign-off lines dropped; `totalOf` knows
+   "Final Amount" / "Total :"). Measured on the 88 stored PO texts (`poScans` with `hits`): **all items priced and adding up
+   to the total 58 (was 17)**, some items 75 (was 55), total read 79 (was 73). Still unread: JLL "OP-4470300…" POs (unit
+   price garbled in the PDF text), POs that print names away from the table, one bad scan. Old orders keep their old
+   reading until **Read it fully again**. To re-measure: dump `poScans` (name, text, hits) to a scratch folder and run
+   `poLines` / `totalOf` on the ones with `hits`, never into the repo (customer data).
+2. **E-way bill "Manually Generated"** (made on ewaybillgst.gov.in, only the number typed into Zoho): Zoho has **no PDF**
+   (`GET /ewaybills/{id}?accept=pdf` → 400 code 22055). `invoiceExtras.ewayStatus` kept from the invoice; such an e-way
+   bill shows **Attach PDF**, not "PDF from Zoho", and the 400 is remembered instead of breaking the merged PDF. Invoice
+   2026-01-573 (JLL) needs its e-way bill PDF attached once by the owner. Told them: generate e-way bills **inside Zoho**
+   and the PDF comes by itself.
+3. **Finance person on PIs made in Zoho: LIVE and working (owner tested).** Zoho can't make a per-customer dropdown in a
+   custom field, so: Zoho's own contact-persons picker on the Sales Order + workflow rule **"Finance person on PI"**
+   (Sales Order, Created or Edited, any field, edited each time, criterion Finance Person's Name is empty) → custom
+   function **fill_finance_person** (copy in `docs/zoho/finance-person-on-pi.deluge`) via Zoho Books connection
+   **financepi** (contacts.READ + salesorders.UPDATE, not per-user; the name `zbooks` was refused). It fills the 3 fields
+   from the customer's contact person with "finance" in **Designation or Department** (the ticked one on the PI, else the
+   only one); never overwrites. The 3 Finance fields are **no longer mandatory in Zoho** (owner changed it); our site
+   still requires them itself (`PI_FIELDS` `required: true`).
+4. Checked live: Zoho Books API works from a scratch script with the stored quotations connection (prints replies only).
+
+**Next (owner asked): the same dropdown on our site**, from the owner's drawing: on every PI screen (Convert to PI,
+Make PI, PI editor for existing PIs) a **Finance person** dropdown listing the customer's Zoho contacts marked Finance
+(Designation **or** Department), the only one picked by default, **+ Add new** → full name, contact number, email (saved
+to the customer in Zoho as Finance, as `upsertContactPerson` does) → fills the 3 PI fields. Today `FinancePicker` only
+appears when none is known (409 `needFinance`) and our lookups only look at Designation — make them read Department too.
+Ask before changing the silent "last used" default (the dropdown replaces it visibly).
+
+**Still open from today's list:** Accounts finance person live check (not done); "From the PO" check on a new PO (not
+done); Total Supply Gmail + one test send to the owner's email; Zia "5% more" test on Dashboard Testing; Zia prices →
+Zoho quote question; ANTHROPIC_API_KEY (owner's choice); repo still public; mini PC items (see below).
+
+---
+
+## Earlier: session 43, Wed 2 – Thu 3 Dec 2026
 
 _Same rules: **push only on "push"; short replies in plain words**; never print or ask for PINs / passwords / App
 Passwords / tokens / API keys; never write test data to cardEvents; repo is PUBLIC (no customer data, logins, bank
