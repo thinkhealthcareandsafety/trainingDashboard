@@ -32,6 +32,9 @@
   --low-bg: #eff8f2;
   --info: #2563eb;
   --info-bg: #eef4ff;
+  /* Overdue age, light → dark amber (Accounts, 3 Dec); --age-on-N is the label inside each. */
+  --age-1: #f3d9a4; --age-2: #e9b158; --age-3: #d4820b; --age-4: #92560a;
+  --age-on-1: #1c2a2e; --age-on-2: #1c2a2e; --age-on-3: #ffffff; --age-on-4: #ffffff;
   --purple: #7c3aed;
   --purple-bg: #f4effe;
   --gold: #c99a1e;
@@ -74,6 +77,8 @@
     --low-bg: #11261c;
     --info: #7aa7ff;
     --info-bg: #142036;
+    --age-1: #5a3f12; --age-2: #8f6418; --age-3: #c98a1c; --age-4: #fdb022;
+    --age-on-1: #ffffff; --age-on-2: #ffffff; --age-on-3: #ffffff; --age-on-4: #1c2a2e;
     --purple: #b794f6;
     --purple-bg: #221a36;
     --gold: #e8bd4a;
@@ -114,6 +119,8 @@
   --low-bg: #11261c;
   --info: #7aa7ff;
   --info-bg: #142036;
+  --age-1: #5a3f12; --age-2: #8f6418; --age-3: #c98a1c; --age-4: #fdb022;
+  --age-on-1: #ffffff; --age-on-2: #ffffff; --age-on-3: #ffffff; --age-on-4: #1c2a2e;
   --purple: #b794f6;
   --purple-bg: #221a36;
   --gold: #e8bd4a;

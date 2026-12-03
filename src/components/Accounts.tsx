@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { type AccCustomer, type AccInvoice, type Finance, type FinanceChoices, type Marks, type Note, type SortKey, sortCustomers } from "@/lib/accountsRules";
+import { AGE_BUCKETS, type AccCustomer, type AccInvoice, type AgeKey, type Finance, type FinanceChoices, type Marks, type Note, type OverdueSummary, type SortKey, bucketOf, daysLate, filterCustomers, overdueSummary, sortCustomers } from "@/lib/accountsRules";
 import { fmtDate, fmtINR } from "@/lib/dates";
 import { zohoUrl } from "@/lib/zohoLinks";
 import { Modal, Segmented, btn, inputCls } from "./ui";
@@ -13,18 +13,25 @@ import { FinanceSelect, loadFinanceChoices } from "./FinancePicker";
  * tiles (amount due, days late, "Not submitted" / "Not emailed" when so). A tile opens the invoice's window: details,
  * billed / paid / remaining, status (delivered or completed, submitted, emailed, expected payment date), Invoice PDF,
  * Open in Zoho Books, notes; ‹ › or the arrow keys go through the customer's invoices. Saved as it's changed
- * (api/accounts, lib/accounts.ts). The dashboard figures, age bar and filter buttons tried earlier were taken out (owner).
+ * (api/accounts, lib/accounts.ts).
+ * On top (owner, 3 Dec: "a proper UI nice looking dashboard", after the first figures were taken out on 2 Dec): the
+ * overdue total and counts, how late the money is (an age bar whose pieces filter the page) and what's expected to come
+ * in this week (also a filter). The figures follow the filters; "of ₹…" keeps the whole in view.
  */
 
 const day = (s: string) => fmtDate(s, { day: "numeric", month: "short", year: "numeric" });
 const today = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
-const lateBy = (due: string) => (due ? Math.max(0, Math.round((Date.parse(today()) - Date.parse(due)) / 86_400_000)) : 0);
+const lateBy = (due: string) => daysLate(due, today());
+const short = (s: string) => fmtDate(s, { day: "numeric", month: "short" });
+const AGE_VAR: Record<AgeKey, number> = { "0-30": 1, "31-60": 2, "61-90": 3, "90+": 4 };
+const ageLabel = (k: AgeKey) => AGE_BUCKETS.find((b) => b.key === k)!.label;
+const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-IN")} ${n === 1 ? one : many}`;
 const when = (iso: string) => new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 const SORT_KEY = "th.accounts.sort";
 const SORTS: { value: SortKey; label: string }[] = [{ value: "newest", label: "Newest" }, { value: "due", label: "Biggest due" }, { value: "late", label: "Most late" }];
 
 type Res = { customers: AccCustomer[]; error?: string };
-const isZohoId = (id: string) => /^d{6,25}$/.test(id);
+const isZohoId = (id: string) => /^\d{6,25}$/.test(id);
 /**
  * The customer's finance person (owner, 3 Dec): the one on their newest invoice's PI, else their Finance contact in Zoho
  * once read, else the one we used last. An invoice without its own shows this one.
@@ -43,6 +50,8 @@ export function Accounts() {
   const [error, setError] = useState("");
   const [open, setOpen] = useState<{ c: string; i: string } | null>(null);
   const [zoho, setZoho] = useState<Record<string, FinanceChoices>>({});
+  const [bucket, setBucket] = useState<AgeKey | null>(null);
+  const [week, setWeek] = useState(false);
   useEffect(() => {
     try { const s = localStorage.getItem(SORT_KEY); if (s === "due" || s === "late") setSort(s); } catch {}
     fetch("/api/accounts").then((r) => r.json()).then((j: Res) => {
@@ -57,15 +66,17 @@ export function Accounts() {
 
   const shown = useMemo(() => {
     const k = q.trim().toLowerCase();
-    const list = customers.flatMap((c) => {
+    const list = filterCustomers(customers, { bucket, week, today: today() }).flatMap((c) => {
       const has = (f?: Finance) => Boolean(f && `${f.name} ${f.email} ${f.phone}`.toLowerCase().includes(k));
       const hit = !k || c.name.toLowerCase().includes(k) || has(c.finance);
       const invoices = hit ? c.invoices : c.invoices.filter((i) => i.number.toLowerCase().includes(k) || has(i.finance));
       return invoices.length ? [{ ...c, invoices, owed: invoices.reduce((n, i) => n + i.balance, 0) }] : [];
     });
     return sortCustomers(list, sort);
-  }, [customers, q, sort]);
-  const count = shown.reduce((n, c) => n + c.invoices.length, 0), owed = shown.reduce((n, c) => n + c.owed, 0);
+  }, [customers, q, sort, bucket, week]);
+  const all = useMemo(() => overdueSummary(customers, today()), [customers]);
+  const view = useMemo(() => overdueSummary(shown, today()), [shown]);
+  const filtered = Boolean(bucket || week || q.trim());
   const openC = open ? customers.find((c) => c.id === open.c) : undefined;
   const openI = openC?.invoices.find((i) => i.id === open?.i);
 
@@ -108,15 +119,32 @@ export function Accounts() {
 
   return (
     <div className="space-y-4">
+      {res && !res.error && all.invoices > 0 && (
+        <>
+          <SummaryStrip s={view} all={all} filtered={filtered} />
+          <section className="rounded-2xl border border-line bg-surface p-4 sm:p-5">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+              <h2 className="text-[15px] font-semibold text-ink">How late the money is</h2>
+              {(bucket || week) && (
+                <p className="text-[14px] text-ink-2">
+                  Showing {[bucket && ageLabel(bucket).toLowerCase(), week && "expected this week"].filter(Boolean).join(" · ")}
+                  {" · "}<button type="button" className="font-semibold text-brand hover:underline" onClick={() => { setBucket(null); setWeek(false); }}>Clear</button>
+                </p>
+              )}
+            </div>
+            <AgeBar s={all} bucket={bucket} onPick={(k) => setBucket((b) => (b === k ? null : k))} />
+            {all.week.count > 0 && <WeekLine s={all} on={week} onToggle={() => setWeek((w) => !w)} />}
+          </section>
+        </>
+      )}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <input className={`${inputCls} !h-10 min-w-0 max-w-sm flex-1 text-[15px]`} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search customer, invoice, finance person" aria-label="Search overdue invoices" />
-        {res && !res.error && <span className="text-[14.5px] text-ink-2"><b className="font-semibold text-ink">{count.toLocaleString("en-IN")} overdue</b> · {fmtINR(owed, true)} · {shown.length} customers</span>}
+        <input className={`${inputCls} !h-10 min-w-0 basis-full text-[15px] sm:max-w-sm sm:flex-1 sm:basis-auto`} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search customer, invoice, finance person" aria-label="Search overdue invoices" />
         <span className="ml-auto inline-flex items-center gap-2 text-[13.5px] text-muted">Sort <Segmented size="md" value={sort} onChange={pickSort} options={SORTS} /></span>
       </div>
       {error && <p className="text-[14px] font-medium text-high">{error}</p>}
       {!res ? <p className="py-10 text-center text-[15px] text-muted">Reading the invoices…</p>
         : res.error ? <p className="py-10 text-center text-[15px] text-high">{res.error}</p>
-        : !shown.length ? <p className="py-10 text-center text-[15px] text-muted">{q ? "Nothing matches." : "No overdue invoices."}</p>
+        : !shown.length ? <p className="py-10 text-center text-[15px] text-muted">{filtered ? "Nothing matches." : "No overdue invoices."}</p>
         : shown.map((c) => <Customer key={c.id} c={c} onOpen={(i) => setOpen({ c: c.id, i: i.id })} onFinance={(f) => saveFinance(c, f)} />)}
       {openC && openI && (
         <Details key={openI.id} c={openC} i={openI} error={error} onMark={(m) => mark(openC, openI, m)} onNote={(t) => addNote(openC, openI, t)}
@@ -128,15 +156,16 @@ export function Accounts() {
 
 function Customer({ c, onOpen, onFinance }: { c: AccCustomer; onOpen: (i: AccInvoice) => void; onFinance: (f: Finance) => Promise<string | null> }) {
   return (
-    <section className="rounded-2xl border border-line bg-surface p-4">
-      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-        <div className="min-w-0">
-          <h2 className="truncate text-[17px] font-semibold text-ink" title={c.name}>{c.name}</h2>
-          <p className="text-[14px] text-muted"><b className="num font-semibold text-ink">{fmtINR(c.owed)}</b> due · {c.invoices.length} {c.invoices.length === 1 ? "invoice" : "invoices"}</p>
+    <section className="rounded-2xl border border-line bg-surface p-4 sm:p-5">
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate text-[18px] font-semibold tracking-tight text-ink" title={c.name}>{c.name}</h2>
+          <p className="mt-0.5 text-[14.5px] text-ink-2"><b className="num text-[16px] font-semibold text-ink">{fmtINR(c.owed)}</b> due · {plural(c.invoices.length, "invoice")}</p>
+          <MiniAge c={c} />
         </div>
         <div className="w-full sm:w-auto sm:max-w-sm"><FinanceLine customerId={c.id} f={c.finance} onSave={onFinance} /></div>
       </div>
-      <div className="mt-3 grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(12rem,1fr))]">
+      <div className="mt-4 grid gap-2.5 [grid-template-columns:repeat(auto-fill,minmax(13rem,1fr))]">
         {c.invoices.map((i) => <Chip key={i.id} i={i} fallback={c.finance} onClick={() => onOpen(i)} />)}
       </div>
     </section>
@@ -160,7 +189,7 @@ function FinanceLine({ customerId, f, from, onSave }: { customerId: string; f?: 
     <div className="min-w-0 text-[14px]">
       <p className="truncate text-ink"><span className="text-muted">Finance: </span><span className="font-medium">{f.name || "—"}</span>{from && <span className="text-[13px] text-muted"> · {from}</span>}</p>
       <p className="mt-0.5 flex flex-wrap items-center gap-1">
-        {f.phone && <a className={linkCls} href={`tel:${f.phone.replace(/[^d+]/g, "")}`} title={f.phone}>Call {f.phone}</a>}
+        {f.phone && <a className={linkCls} href={`tel:${f.phone.replace(/[^\d+]/g, "")}`} title={f.phone}>Call {f.phone}</a>}
         {f.email && <a className={`${linkCls} max-w-full truncate`} href={`mailto:${f.email}`} title={f.email}>Email</a>}
         <button type="button" className="rounded-md px-1.5 py-0.5 text-[13.5px] text-muted hover:text-ink" onClick={open}>Change</button>
       </p>
@@ -178,13 +207,96 @@ function FinanceLine({ customerId, f, from, onSave }: { customerId: string; f?: 
   );
 }
 
+/** The figures on top: the overdue total (the one big number), invoices, customers, the oldest. */
+function SummaryStrip({ s, all, filtered }: { s: OverdueSummary; all: OverdueSummary; filtered: boolean }) {
+  const tile = "min-w-0 rounded-2xl border border-line bg-surface px-3 py-3 sm:px-4 sm:py-3.5";
+  const label = "text-[13.5px] font-medium text-muted";
+  const small = (name: string, value: React.ReactNode, tone = "text-ink") => (
+    <div className={tile}><p className={label}>{name}</p><p className={`mt-1 truncate text-[22px] font-bold leading-none tracking-tight sm:text-[30px] ${tone}`}>{value}</p></div>
+  );
+  return (
+    <div className="grid grid-cols-3 gap-2.5 sm:gap-3 lg:grid-cols-[1.6fr_1fr_1fr_1fr]">
+      <div className={`${tile} col-span-3 lg:col-span-1`}>
+        <p className={label}>Overdue</p>
+        <p className="mt-1 flex flex-wrap items-baseline gap-x-2.5">
+          <span className="text-[48px] font-bold leading-none tracking-tight text-ink">{fmtINR(s.owed, true)}</span>
+          {filtered && s.owed !== all.owed && <span className="text-[15px] text-muted">of {fmtINR(all.owed, true)}</span>}
+        </p>
+      </div>
+      {small("Invoices", s.invoices.toLocaleString("en-IN"))}
+      {small("Customers", s.customers.toLocaleString("en-IN"))}
+      {small("Oldest", s.invoices ? <>{s.oldestDays}<span className="ml-1 text-[14px] font-semibold sm:text-[17px]">days</span></> : "—", s.oldestDays > 60 ? "text-medium" : "text-ink")}
+    </div>
+  );
+}
+
+/**
+ * How late the money is: one bar split by days late (0–30, 31–60, 61–90, over 90), each piece as wide as its share of
+ * the amount, light to dark amber (no red: late, not an error). A piece (or its name below) filters the page; again clears.
+ */
+function AgeBar({ s, bucket, onPick }: { s: OverdueSummary; bucket: AgeKey | null; onPick: (k: AgeKey) => void }) {
+  const total = s.buckets.reduce((n, b) => n + b.owed, 0) || 1;
+  const pct = (v: number) => Math.round((v / total) * 100);
+  const name = (b: OverdueSummary["buckets"][number]) => `${ageLabel(b.key)}: ${fmtINR(b.owed)}, ${plural(b.count, "invoice")}, ${pct(b.owed)}%`;
+  return (
+    <div className="mt-3">
+      <div className="flex h-7 w-full gap-[2px]" role="group" aria-label="Overdue amount by days late">
+        {s.buckets.filter((b) => b.owed > 0).map((b) => {
+          const n = AGE_VAR[b.key], share = pct(b.owed), dim = bucket && bucket !== b.key;
+          return (
+            <button key={b.key} type="button" onClick={() => onPick(b.key)} aria-pressed={bucket === b.key} aria-label={name(b)} title={name(b)}
+              className={`min-w-[6px] rounded-[4px] px-2 text-left text-[12.5px] font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand ${dim ? "opacity-35" : ""} ${bucket === b.key ? "ring-2 ring-ink ring-offset-2 ring-offset-surface" : ""}`}
+              style={{ flexGrow: b.owed, flexBasis: 0, background: `var(--age-${n})`, color: `var(--age-on-${n})` }}>
+              {share >= 9 ? `${share}%` : ""}
+            </button>
+          );
+        })}
+      </div>
+      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {s.buckets.map((b) => (
+          <button key={b.key} type="button" disabled={!b.count} onClick={() => onPick(b.key)} aria-pressed={bucket === b.key}
+            className={`rounded-xl px-2.5 py-2 text-left transition hover:bg-surface-2 disabled:cursor-default disabled:hover:bg-transparent ${bucket === b.key ? "bg-surface-2 ring-1 ring-line-strong" : ""} ${bucket && bucket !== b.key ? "opacity-60" : ""}`}>
+            <span className="flex items-center gap-2 text-[13.5px] text-ink-2"><span aria-hidden className="size-2.5 shrink-0 rounded-[3px]" style={{ background: `var(--age-${AGE_VAR[b.key]})` }} />{ageLabel(b.key)}</span>
+            <span className="mt-0.5 block text-[17px] font-semibold text-ink">{b.count ? fmtINR(b.owed, true) : "—"}</span>
+            <span className="block text-[13px] text-muted">{b.count ? plural(b.count, "invoice") : "none"}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** "Expected this week": invoices whose expected payment date is in the next 7 days; a filter. */
+function WeekLine({ s, on, onToggle }: { s: OverdueSummary; on: boolean; onToggle: () => void }) {
+  return (
+    <button type="button" onClick={onToggle} aria-pressed={on}
+      className={`mt-3 flex w-full items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-left text-[14.5px] transition ${on ? "border-brand bg-brand-soft text-ink" : "border-line text-ink-2 hover:border-line-strong hover:bg-surface-2"}`}>
+      <svg viewBox="0 0 16 16" className="size-4 shrink-0 text-brand" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden><rect x="2.5" y="3.5" width="11" height="10" rx="2" /><path d="M2.5 6.5h11M5.5 2v3M10.5 2v3" /></svg>
+      <span>Expected this week: <b className="font-semibold text-ink">{fmtINR(s.week.owed, true)}</b> from {plural(s.week.count, "invoice")}</span>
+      <span className="ml-auto text-[13px] font-semibold text-brand">{on ? "Showing · tap to clear" : "Show"}</span>
+    </button>
+  );
+}
+
+/** A customer's own age split, thin, under their total. */
+function MiniAge({ c }: { c: AccCustomer }) {
+  const parts = AGE_BUCKETS.map((b) => ({ k: b.key, v: c.invoices.filter((i) => bucketOf(lateBy(i.due)) === b.key).reduce((n, i) => n + i.balance, 0) })).filter((x) => x.v > 0);
+  if (!parts.length) return null;
+  return (
+    <div className="mt-2 flex h-2 w-full max-w-xs gap-[2px]" role="img" aria-label={parts.map((x) => `${ageLabel(x.k)} ${fmtINR(x.v)}`).join(", ")}>
+      {parts.map((x) => <span key={x.k} className="rounded-full" style={{ flexGrow: x.v, flexBasis: 0, background: `var(--age-${AGE_VAR[x.k]})` }} title={`${ageLabel(x.k)}: ${fmtINR(x.v)}`} />)}
+    </div>
+  );
+}
+
 /** An invoice tile: number, amount still due, days late, and what's not done yet in plain words. */
 function Chip({ i, fallback, onClick }: { i: AccInvoice; fallback?: Finance; onClick: () => void }) {
   const fin = i.finance ?? fallback;
   const late = lateBy(i.due);
   const tag = "rounded-full bg-surface px-2 py-0.5 text-[12px] font-medium text-ink-2 ring-1 ring-line";
   return (
-    <button type="button" onClick={onClick} className="press rounded-xl border border-line bg-surface-2/60 px-3 py-2.5 text-left hover:border-line-strong hover:bg-surface-2">
+    <button type="button" onClick={onClick} className="press group relative flex flex-col overflow-hidden rounded-xl border border-line bg-surface-2/60 py-3 pl-4 pr-3 text-left transition hover:-translate-y-px hover:border-line-strong hover:bg-surface-2 hover:shadow-sm">
+      <span aria-hidden className="absolute inset-y-0 left-0 w-1" style={{ background: `var(--age-${AGE_VAR[bucketOf(late)]})` }} />
       <span className="flex items-center justify-between gap-2">
         <span className="num truncate text-[15.5px] font-semibold text-ink">{i.number}</span>
         {Boolean(i.notes?.length) && <svg viewBox="0 0 16 16" className="size-4 shrink-0 text-muted" fill="none" stroke="currentColor" strokeWidth="1.5" aria-label={`${i.notes!.length} notes`}><path d="M3 3.5h10v7H7l-3 2.5v-2.5H3z" /></svg>}
@@ -194,6 +306,7 @@ function Chip({ i, fallback, onClick }: { i: AccInvoice; fallback?: Finance; onC
         <span className={`text-[13px] ${late > 60 ? "font-semibold text-medium" : "text-ink-2"}`}>{late ? `${late} days late` : `due ${day(i.due)}`}</span>
       </span>
       {fin?.name && <span className="mt-1 block truncate text-[13px] text-ink-2" title={[fin.name, fin.phone, fin.email].filter(Boolean).join(" · ")}>{fin.name}</span>}
+      {i.epd && <span className="mt-0.5 block text-[13px] text-muted">Expected <b className="font-semibold text-ink-2">{short(i.epd)}</b></span>}
       {(!i.submitted || !i.emailed) && (
         <span className="mt-2 flex flex-wrap gap-1">{!i.submitted && <span className={tag}>Not submitted</span>}{!i.emailed && <span className={tag}>Not emailed</span>}</span>
       )}

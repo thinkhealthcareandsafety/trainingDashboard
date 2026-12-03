@@ -169,3 +169,52 @@ export function cleanFinance(raw: unknown): Finance | null | { error: string } {
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { error: "That email doesn't look right" };
   return { name, phone, email };
 }
+
+/*
+ * The dashboard on top of Overdue invoices (owner, 3 Dec: "a proper UI nice looking dashboard"): totals, how late the
+ * money is (age pieces that filter), and what's expected to come in this week.
+ */
+export const AGE_BUCKETS = [
+  { key: "0-30", label: "0–30 days", from: 0, to: 30 },
+  { key: "31-60", label: "31–60 days", from: 31, to: 60 },
+  { key: "61-90", label: "61–90 days", from: 61, to: 90 },
+  { key: "90+", label: "Over 90 days", from: 91, to: Infinity },
+] as const;
+export type AgeKey = (typeof AGE_BUCKETS)[number]["key"];
+
+/** Whole days past the due date (0 when not yet due or no due date); `today` is YYYY-MM-DD (India). */
+export function daysLate(due: string, today: string): number {
+  if (!due) return 0;
+  const d = Math.round((Date.parse(today) - Date.parse(due.slice(0, 10))) / 86_400_000);
+  return Number.isFinite(d) ? Math.max(0, d) : 0;
+}
+export const bucketOf = (days: number): AgeKey => (AGE_BUCKETS.find((b) => days >= b.from && days <= b.to) ?? AGE_BUCKETS[0]).key;
+
+const plusDays = (day: string, n: number) => new Date(Date.parse(day) + n * 86_400_000).toISOString().slice(0, 10);
+/** The expected payment date falls in the next 7 days, today included. */
+export const expectedThisWeek = (i: Pick<AccInvoice, "epd">, today: string) => Boolean(i.epd && i.epd >= today && i.epd <= plusDays(today, 7));
+
+export type OverdueSummary = { owed: number; invoices: number; customers: number; oldestDays: number; buckets: { key: AgeKey; owed: number; count: number }[]; week: { owed: number; count: number } };
+export function overdueSummary(customers: AccCustomer[], today: string): OverdueSummary {
+  const buckets = AGE_BUCKETS.map((b) => ({ key: b.key, owed: 0, count: 0 }));
+  const s: OverdueSummary = { owed: 0, invoices: 0, customers: 0, oldestDays: 0, buckets, week: { owed: 0, count: 0 } };
+  for (const c of customers) {
+    if (c.invoices.length) s.customers++;
+    for (const i of c.invoices) {
+      const late = daysLate(i.due, today), b = buckets.find((x) => x.key === bucketOf(late))!;
+      s.owed += i.balance; s.invoices++; b.owed += i.balance; b.count++;
+      if (late > s.oldestDays) s.oldestDays = late;
+      if (expectedThisWeek(i, today)) { s.week.owed += i.balance; s.week.count++; }
+    }
+  }
+  return s;
+}
+
+/** Only the invoices in that age piece and / or expected this week; each customer's `owed` added up again, empty ones dropped. */
+export function filterCustomers(customers: AccCustomer[], f: { bucket?: AgeKey | null; week?: boolean; today: string }): AccCustomer[] {
+  if (!f.bucket && !f.week) return customers;
+  return customers.flatMap((c) => {
+    const invoices = c.invoices.filter((i) => (!f.bucket || bucketOf(daysLate(i.due, f.today)) === f.bucket) && (!f.week || expectedThisWeek(i, f.today)));
+    return invoices.length ? [{ ...c, invoices, owed: invoices.reduce((n, i) => n + i.balance, 0) }] : [];
+  });
+}

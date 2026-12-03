@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { type AccInvoice, cleanFinance, cleanMarks, cleanNote, financeChoicesFrom, financeList, isFinanceContact, piFinanceOf, groupByCustomer, isOverdue, piFinance, sameAsCurrent, samePerson, sortCustomers, useFinance, zohoCanKeep } from "@/lib/accountsRules";
+import { type AccInvoice, cleanFinance, cleanMarks, cleanNote, daysLate, bucketOf, expectedThisWeek, filterCustomers, overdueSummary, financeChoicesFrom, financeList, isFinanceContact, piFinanceOf, groupByCustomer, isOverdue, piFinance, sameAsCurrent, samePerson, sortCustomers, useFinance, zohoCanKeep } from "@/lib/accountsRules";
 
 // Made-up data only (the repo is public).
 const inv = (customerId: string, number: string, date: string, total: number, balance: number): AccInvoice & { customerId: string; customerName: string } => ({
@@ -112,4 +112,37 @@ test("a PI's finance person from its 3 Finance fields", () => {
   assert.deepEqual(piFinanceOf({ cf_finance_person_s_name: " Asha Test ", cf_finance_person_s_number: "90000 00001", cf_finance_person_s_email: "Asha@Example.test" }), { name: "Asha Test", phone: "90000 00001", email: "asha@example.test" });
   assert.equal(piFinanceOf({ salesorder_number: "Performa-25-0001" }), null);
   assert.equal(piFinanceOf(null), null);
+});
+
+test("days late and age pieces", () => {
+  assert.equal(daysLate("2026-12-01", "2026-12-03"), 2);
+  assert.equal(daysLate("2026-12-05", "2026-12-03"), 0, "not due yet");
+  assert.equal(daysLate("", "2026-12-03"), 0);
+  assert.equal(bucketOf(0), "0-30"); assert.equal(bucketOf(30), "0-30"); assert.equal(bucketOf(31), "31-60");
+  assert.equal(bucketOf(90), "61-90"); assert.equal(bucketOf(91), "90+"); assert.equal(bucketOf(400), "90+");
+});
+
+test("expected this week: today to today + 7", () => {
+  assert.ok(expectedThisWeek({ epd: "2026-12-03" }, "2026-12-03"));
+  assert.ok(expectedThisWeek({ epd: "2026-12-10" }, "2026-12-03"));
+  assert.ok(!expectedThisWeek({ epd: "2026-12-11" }, "2026-12-03"));
+  assert.ok(!expectedThisWeek({ epd: "2026-12-02" }, "2026-12-03"), "a past date isn't expected this week");
+  assert.ok(!expectedThisWeek({}, "2026-12-03"));
+});
+
+test("overdue summary and filters", () => {
+  const today = "2026-12-03";
+  const a = { ...inv("1", "A-1", "2026-11-20", 100, 100), epd: "2026-12-05" }; // 13 days late
+  const b = inv("1", "A-2", "2026-08-01", 500, 300); // 124 days late
+  const c = inv("2", "B-1", "2026-10-15", 200, 200); // 49 days late
+  const list = groupByCustomer([a, b, c], new Map());
+  const s = overdueSummary(list, today);
+  assert.equal(s.owed, 600); assert.equal(s.invoices, 3); assert.equal(s.customers, 2); assert.equal(s.oldestDays, 124);
+  assert.deepEqual(s.buckets.map((x) => [x.key, x.owed, x.count]), [["0-30", 100, 1], ["31-60", 200, 1], ["61-90", 0, 0], ["90+", 300, 1]]);
+  assert.deepEqual(s.week, { owed: 100, count: 1 });
+  const old = filterCustomers(list, { bucket: "90+", today });
+  assert.equal(old.length, 1); assert.equal(old[0].owed, 300); assert.deepEqual(old[0].invoices.map((i) => i.number), ["A-2"]);
+  assert.deepEqual(filterCustomers(list, { week: true, today }).map((x) => x.invoices.map((i) => i.number)), [["A-1"]]);
+  assert.equal(filterCustomers(list, { bucket: "61-90", today }).length, 0);
+  assert.equal(filterCustomers(list, { today }), list);
 });
