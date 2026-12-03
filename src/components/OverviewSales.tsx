@@ -11,6 +11,7 @@ import type { BoardTraining } from "@/lib/types";
 import { Skeleton } from "./ui";
 import { useSession } from "@/lib/session";
 import { isAdmin, overviewSelf } from "@/lib/roles";
+import { loadMain } from "@/lib/pageFirst";
 
 /** Admin: email today's report to Sumit now (owner, 18 Nov — it also goes by itself at 7 pm). */
 function SendReport() {
@@ -160,7 +161,14 @@ export function OverviewSales({ board, now }: { board: BoardTraining[] | null; n
   const { member } = useSession();
   const [on, setOn] = useState(today);
   const load = () => fetch("/api/overview", { cache: "no-store" }).then((r) => r.json()).then((j) => { if (j.days) { setDays(j.days); setError(""); } else setError(j.error ?? "Couldn't load the figures"); }).catch(() => setError("Couldn't reach the server"));
-  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // A copy got ready ahead (pageFirst) shows at once, then the newest quietly.
+  useEffect(() => {
+    let got = false;
+    loadMain<{ days?: DaySums; error?: string }>("/api/overview", (j, fresh) => {
+      if (j.days) { got = true; setDays(j.days); setError(""); }
+      else if (fresh && !got) setError(j.error ?? "Couldn't load the figures");
+    }, () => setError("Couldn't reach the server"));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useLive(load, ["zoho"]); // a quote or invoice made anywhere shows within seconds
   // The tab each person last looked at stays in their browser (a convenience, so it may simply be gone).
   useEffect(() => { try { const t = localStorage.getItem(TAB_KEY); if (t && tabs.some((x) => x.key === t)) setTab(t as Tab); else if (self) setTab(self); } catch {} }, [self]); // eslint-disable-line react-hooks/exhaustive-deps

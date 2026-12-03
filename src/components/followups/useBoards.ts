@@ -29,7 +29,7 @@ export function usePipeline(enabled = true) {
   useEffect(() => {
     if (!enabled) return;
     load();
-    const t = setInterval(() => load(), 3 * 60_000);
+    const t = setInterval(() => { if (document.visibilityState === "visible") load(); }, 3 * 60_000);
     const onSynced = () => load();
     // A tab coming back (e.g. after the laptop slept) gets fresh Zoho data right away, like the team data.
     const onVisible = () => { if (document.visibilityState === "visible") load(); };
@@ -63,7 +63,7 @@ export function useAedInvoices(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return;
     load();
-    const t = setInterval(() => load(), 5 * 60_000);
+    const t = setInterval(() => { if (document.visibilityState === "visible") load(); }, 5 * 60_000);
     const onSynced = () => load();
     window.addEventListener(ZOHO_SYNCED, onSynced);
     return () => {
@@ -92,7 +92,7 @@ export function useSalesData(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return;
     load();
-    const t = setInterval(load, 5 * 60_000);
+    const t = setInterval(() => { if (document.visibilityState === "visible") load(); }, 5 * 60_000);
     window.addEventListener(ZOHO_SYNCED, load);
     return () => { clearInterval(t); window.removeEventListener(ZOHO_SYNCED, load); };
   }, [enabled, load]);

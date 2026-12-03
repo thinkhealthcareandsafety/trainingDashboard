@@ -7,6 +7,7 @@ import { addDays, fmtDate, ymd } from "@/lib/dates";
 import { useStore } from "@/lib/store";
 import { useSession } from "@/lib/session";
 import { givesTraining, inEntry } from "@/lib/roles";
+import { afterPage, bgFetch } from "@/lib/pageFirst";
 import { personColour, shortTraining } from "./Calendar";
 
 /*
@@ -72,7 +73,7 @@ export function DayReminders() {
   useEffect(() => {
     if (!member) return;
     let stop = false;
-    fetch("/api/reminders", { cache: "no-store" }).then((r) => r.json()).then((j: { ids?: string[] }) => { if (!stop) setSeen(new Set(j.ids ?? [])); }).catch(() => { if (!stop) setSeen(new Set()); });
+    void afterPage().then(() => bgFetch("/api/reminders", { cache: "no-store" })).then((r) => r.json()).then((j: { ids?: string[] }) => { if (!stop) setSeen(new Set(j.ids ?? [])); }).catch(() => { if (!stop) setSeen(new Set()); });
     return () => { stop = true; };
   }, [member, today]);
 

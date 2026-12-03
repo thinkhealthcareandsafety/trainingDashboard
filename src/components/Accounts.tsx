@@ -6,6 +6,7 @@ import { fmtDate, fmtINR } from "@/lib/dates";
 import { zohoUrl } from "@/lib/zohoLinks";
 import { Modal, Segmented, btn, inputCls } from "./ui";
 import { FinanceSelect, loadFinanceChoices } from "./FinancePicker";
+import { loadMain } from "@/lib/pageFirst";
 
 /*
  * Accounts → Overdue invoices (owner, 2 Dec), made for chasing payments: search, one summary line and a sort (newest /
@@ -54,12 +55,16 @@ export function Accounts() {
   const [week, setWeek] = useState(false);
   useEffect(() => {
     try { const s = localStorage.getItem(SORT_KEY); if (s === "due" || s === "late") setSort(s); } catch {}
-    fetch("/api/accounts").then((r) => r.json()).then((j: Res) => {
+    // A copy got ready ahead (pageFirst) shows at once, then the newest quietly.
+    let asked = "";
+    loadMain<Res>("/api/accounts", (j, fresh) => {
+      if (fresh && j.error) { setRes((had) => (had && !had.error ? had : j)); return; }
       setRes(j);
       // Then each customer's Finance contacts from Zoho (the invoices don't wait for it).
       const ids = (j.customers ?? []).map((c) => c.id).filter(isZohoId);
-      if (ids.length) loadFinanceChoices(ids).then(setZoho).catch(() => {});
-    }).catch(() => setRes({ customers: [], error: "Couldn't reach the server" }));
+      const key = ids.join(",");
+      if (ids.length && key !== asked) { asked = key; loadFinanceChoices(ids).then(setZoho).catch(() => {}); }
+    }, () => setRes((had) => had ?? { customers: [], error: "Couldn't reach the server" }));
   }, []);
   const customers = useMemo(() => (res?.customers ?? []).map((c) => withZoho(c, zoho[c.id])), [res, zoho]);
   const pickSort = (s: SortKey) => { setSort(s); try { localStorage.setItem(SORT_KEY, s); } catch {} };

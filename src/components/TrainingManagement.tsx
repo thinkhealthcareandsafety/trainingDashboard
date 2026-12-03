@@ -14,6 +14,7 @@ import { useLive } from "@/lib/live";
 import { fmtLength } from "@/lib/attendanceRules";
 import { passedCsv } from "@/lib/portalCertRules";
 import type { QuizResults } from "@/lib/portalTrainings";
+import { loadMain } from "@/lib/pageFirst";
 
 // Training Management (docs/TRAINING_MANAGER_PLAN.md): the training-only quotes and their Training Manager — the
 // coordinator, the login (step 8), the date they proposed (step 5, the row glows green) and the attendee list (steps 6–7).
@@ -71,7 +72,14 @@ export function TrainingManagement() {
     if (!r.ok) return quiet ? undefined : setError(j.error ?? "Couldn't load the training quotes");
     setQuotes(j.quotes); setError("");
   }).catch(() => { if (!quiet) setError("Couldn't load the training quotes"); });
-  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // A copy got ready ahead (pageFirst) shows at once, then the newest quietly.
+  useEffect(() => {
+    let got = false;
+    loadMain<{ quotes?: Quote[]; error?: string }>("/api/training-management", (j, fresh) => {
+      if (j.quotes) { got = true; setQuotes(j.quotes); setError(""); }
+      else if (fresh && !got) setError(j.error ?? "Couldn't load the training quotes");
+    }, () => setError("Couldn't load the training quotes"));
+  }, []);
   // Live refresh (owner, 13 Nov): a coordinator accepting, a teammate confirming, a sync — the list updates by itself.
   useLive(() => load(true), ["work", "zoho"]);
 

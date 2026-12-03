@@ -8,6 +8,7 @@ import { cascadeOf } from "./cascade";
 import { useSession } from "./session";
 import { boardsFor, ownsEntry } from "./roles";
 import { TEAM_CHANGED, watchChanges } from "./live";
+import { afterPage, bgFetch } from "./pageFirst";
 
 // Calendar entries, announcements, members and the boards' change log are cached in the browser and, when the server
 // has MONGODB_URI configured, shared with the whole team through /api/store (only changed documents are sent).
@@ -197,7 +198,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     let stop = false;
     const pull = async (first: boolean) => {
       try {
-        const res = await fetch(`/api/store${version.current ? `?v=${encodeURIComponent(version.current)}` : ""}`, { cache: "no-store" });
+        const res = await bgFetch(`/api/store${version.current ? `?v=${encodeURIComponent(version.current)}` : ""}`, { cache: "no-store" });
         const json = await res.json();
         if (stop || !json.enabled || json.error || json.same) return;
         // Never overwrite edits that haven't reached the server yet.
@@ -212,7 +213,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }
       } catch {}
     };
-    pull(true);
+    // The page you opened goes first (owner, 3 Dec): the team data waits until it has what it asked for.
+    void afterPage().then(() => { if (!stop) pull(true); });
     // A hidden tab waits: it pulls again the moment it's shown (below).
     const t = setInterval(() => { if (document.visibilityState === "visible") pull(false); }, PULL_MS);
     const onShow = () => { if (document.visibilityState === "visible") pull(false); };
@@ -272,7 +274,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const refresh = useCallback(async (force = false) => {
     setSyncing(true);
     try {
-      const res = await fetch(`/api/trainings${force ? "?refresh=1" : ""}`, { cache: "no-store" });
+      const res = await bgFetch(`/api/trainings${force ? "?refresh=1" : ""}`, { cache: "no-store" });
       const json = (await res.json()) as TrainingsResponse;
       const next = { ...json, pipeline: json.pipeline ?? [] };
       if (next.error && next.trainings.length === 0) {
@@ -296,13 +298,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!verified) return;
     const pullMeta = () =>
-      fetch("/api/zoho/meta", { cache: "no-store" })
+      bgFetch("/api/zoho/meta", { cache: "no-store" })
         .then((r) => r.json())
         .then((j) => setMeta({ team: j.team ?? [], customers: j.customers ?? [] }))
         .catch(() => {});
-    pullMeta();
-    const t = setInterval(pullMeta, 5 * 60_000);
-    return () => clearInterval(t);
+    let stop = false;
+    void afterPage().then(() => { if (!stop) pullMeta(); });
+    // Asleep while the tab is hidden.
+    const t = setInterval(() => { if (document.visibilityState === "visible") pullMeta(); }, 5 * 60_000);
+    return () => { stop = true; clearInterval(t); };
   }, [verified]);
 
   // Initial load + near-real-time polling every 5 minutes; clock ticks every minute.
@@ -312,12 +316,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
   useEffect(() => {
     if (!verified) return;
-    refresh();
-    const poll = setInterval(() => refresh(), 5 * 60_000);
+    let stop = false;
+    void afterPage().then(() => { if (!stop) refresh(); });
+    const poll = setInterval(() => { if (document.visibilityState === "visible") refresh(); }, 5 * 60_000);
     // The sidebar's sync panel announces a finished Zoho sync: load the new copy straight away.
     const onSynced = () => refresh();
     window.addEventListener(ZOHO_SYNCED, onSynced);
     return () => {
+      stop = true;
       clearInterval(poll);
       window.removeEventListener(ZOHO_SYNCED, onSynced);
     };

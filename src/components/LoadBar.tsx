@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
+import { loadTracker as tracker, oldestRequest as oldest } from "@/lib/pageFirst";
 
 /*
  * Owner, 26 Nov: "a loader on every screen — a bar that fills, with the seconds counting — so nobody thinks it's stuck".
@@ -13,47 +14,6 @@ import { usePathname } from "next/navigation";
  */
 
 const SHOW_AFTER_MS = 350;
-const USER_WINDOW_MS = 2500; // a request this soon after a click / key / page change counts as the person's
-const GIVE_UP_MS = 60_000;
-const QUIET = [/\/api\/changes/, /\/api\/portal\/changes/, /\/api\/zoho\/sync$/, /\/api\/progress\/presence/];
-
-type T = { active: Map<number, number>; next: number; acted: number; subs: Set<() => void> };
-type W = Window & { __thLoad2?: T };
-
-function tracker(): T {
-  const w = window as W;
-  if (w.__thLoad2) return w.__thLoad2;
-  const t: T = { active: new Map(), next: 0, acted: performance.now(), subs: new Set() };
-  w.__thLoad2 = t;
-  const tell = () => t.subs.forEach((f) => f());
-  const act = () => { t.acted = performance.now(); };
-  window.addEventListener("pointerdown", act, true);
-  window.addEventListener("keydown", act, true);
-  window.addEventListener("popstate", act);
-  const real = window.fetch.bind(window);
-  window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
-    const path = url.split("?")[0];
-    const quiet = QUIET.some((r) => r.test(path)) && !(method === "POST" && /\/api\/zoho\/sync$/.test(path)); // "Sync now" shows it
-    if (quiet || performance.now() - t.acted > USER_WINDOW_MS) return real(input, init);
-    const id = t.next++;
-    t.active.set(id, performance.now());
-    tell();
-    return real(input, init).finally(() => { t.active.delete(id); tell(); });
-  };
-  return t;
-}
-
-/** The oldest request still worth waiting for (started less than a minute ago), or null. */
-function oldest(t: T, now: number): number | null {
-  let first: number | null = null;
-  for (const [id, at] of t.active) {
-    if (now - at > GIVE_UP_MS) { t.active.delete(id); continue; }
-    if (first === null || at < first) first = at;
-  }
-  return first;
-}
 
 export function LoadBar() {
   const path = usePathname();

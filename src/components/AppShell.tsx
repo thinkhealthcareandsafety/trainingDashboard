@@ -18,6 +18,7 @@ import { AnalyticsConnect } from "./AnalyticsConnect";
 import { ProgressToasts, useProgressPulse } from "./progress/ProgressPulse";
 import { isAdmin } from "@/lib/roles";
 import { type DashboardPage, dashboardPages, pageAt, pageSections } from "@/lib/apps";
+import { READY_AHEAD, afterPage, bgFetch, countVisit, favouritePages, pageSettled, readyAhead } from "@/lib/pageFirst";
 import { APP_ICONS } from "./appIcons";
 
 // The pages, their sections (owner, 23 Nov: Overview / Sales / Inventory / Utilities) and who sees each: lib/apps.ts,
@@ -178,7 +179,7 @@ function useZohoSync(active: boolean) {
     inFlight.current = true;
     setChecking(true);
     try {
-      const res = await fetch("/api/zoho/sync", { cache: "no-store" });
+      const res = await bgFetch("/api/zoho/sync", { cache: "no-store" });
       if (res.ok || res.status === 502) take(await res.json());
     } catch {} finally {
       inFlight.current = false;
@@ -187,13 +188,16 @@ function useZohoSync(active: boolean) {
   }, [take]);
   useEffect(() => {
     if (!active) return;
-    beat();
+    // The page you opened goes first (owner, 3 Dec): a sync that is due runs once it has its data.
+    let stop = false;
+    void afterPage().then(() => { if (!stop) beat(); });
     // live sync (owner, 12 Nov): the server runs one when due, paced to the daily limit. Only from a tab that's being looked
     // at (30 Nov: server time) — a hidden tab asks again the moment it's shown.
     const t = setInterval(() => { if (document.visibilityState === "visible") beat(); }, 60_000);
     const onVisible = () => { if (document.visibilityState === "visible") beat(); };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
+      stop = true;
       clearInterval(t);
       document.removeEventListener("visibilitychange", onVisible);
     };
@@ -333,6 +337,41 @@ export function HeaderTools() {
   );
 }
 
+/**
+ * Each person's most-used pages get ready ahead (owner, 3 Dec: "learn the pattern from what pages users use more"): visits
+ * are counted in this browser; once the page you're on has its data and you've been idle 8 s with the tab showing, the
+ * top 3 other pages get their code and (for the heaviest three) their main list ready, so they open at once.
+ */
+function useFavouritesAhead(path: string, on: boolean) {
+  const router = useRouter();
+  useEffect(() => { if (on) countVisit(path); }, [path, on]);
+  useEffect(() => {
+    if (!on) return;
+    let stop = false, idle: ReturnType<typeof setTimeout> | undefined;
+    const go = () => {
+      if (stop || document.visibilityState !== "visible") return;
+      for (const p of favouritePages(path)) {
+        try { router.prefetch(p); } catch {}
+        const api = READY_AHEAD[p];
+        if (api) readyAhead(api);
+      }
+    };
+    const wait = () => { clearTimeout(idle); idle = setTimeout(go, 8000); };
+    void pageSettled().then(() => {
+      if (stop) return;
+      wait();
+      window.addEventListener("pointerdown", wait, true);
+      window.addEventListener("keydown", wait, true);
+    });
+    return () => {
+      stop = true;
+      clearTimeout(idle);
+      window.removeEventListener("pointerdown", wait, true);
+      window.removeEventListener("keydown", wait, true);
+    };
+  }, [path, on, router]);
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const sidebar = useSidebar();
@@ -343,6 +382,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const storageWarn = ready && storage !== "team";
   const router = useRouter();
   const zoho = useZohoSync(Boolean(session.ready && session.member));
+  useFavouritesAhead(path, Boolean(session.verified && session.member));
   // The Progress tracker is hidden (owner, 18 Nov): no presence beat, so no red count and no notices.
   const progress = useProgressPulse(false);
   const [logOpen, setLogOpen] = useState(false);
