@@ -1,6 +1,51 @@
 # Handoff — ThinkHealth Training Dashboard
 
-## Latest: session 44, Thu 3 Dec 2026 — read this block first
+## Latest: session 45, Thu 3 Dec 2026 — read this block first
+
+_Same rules as below (push only on "push"; short plain replies; no secrets printed; no test data in cardEvents; repo
+PUBLIC: made-up data only in code/tests). After a push: **Ctrl+Shift+R**._
+
+**Pushed:** `80b5db8` finance dropdown · `e61d127` Resend email · `31f8df9` database-speed work · `d051ab7` overdue
+dashboard · `92c3cbc` page-first loading · `7742944` Accounts reads one table · `da39487` finance popup. 489 tests pass.
+
+1. **Finance person dropdown (done, live).** `FinancePicker.tsx` (`FinanceSelect`, `useFinancePick`, `loadFinanceChoices`)
+   + GET `/api/finance-people?customer=ids`. On Convert to PI, Make PI, the PI editor and Accounts: the customer's Zoho
+   contacts marked Finance (Designation **or** Department, `isFinanceContact`), the only one picked (several: the last used
+   if among them, else none picked), **+ Add new** saves to the customer in Zoho as Finance (Department "Finance" when the
+   designation is something else). Lookups cached 30 min in Mongo `zohoFinance` (`accounts.ts zohoFinance`).
+2. **Accounts invoice cards show each invoice's finance person from its own PI** (invoice `reference_number` → PI →
+   `cf_finance_person_s_*`); order: set here on the invoice (`accountsInvoices.finance`, POST `{invoiceId, finance}`) → the
+   PI's → the customer's usual. The sales copy now keeps the 3 cf fields (`salesSync KEEP`, `KEEP_VERSION = 2`, one full
+   rewrite ran 14:13).
+3. **Resend email** on quotations already sent (`Quotations.tsx ResendEmail`, reuses `EmailStep`).
+4. **Overdue invoices dashboard** (`Accounts.tsx`): hero overdue total, invoices / customers / oldest, "How late the money
+   is" segmented bar 0–30 / 31–60 / 61–90 / 90+ (amber ramp `--age-1..4`, no red) whose pieces filter, "Expected this week"
+   filter, mini age bar per customer, age stripe + expected date on tiles. Helpers in `accountsRules.ts` (`daysLate`,
+   `bucketOf`, `overdueSummary`, `filterCustomers`, `expectedThisWeek`). Finance person on the cards is now a clear
+   **+ Add finance person** button under the figures that opens a window (owner: "button and a popup"); in the invoice
+   window it stays inline.
+5. **Speed (Atlas M0 throttled to ~100 KB/s after the weekly 10 GB):**
+   - `cachedRead.ts`: `readChanged` (per-document hash diff, per server) and `kvDoc` (hash check then findOne); used for
+     zohoDocs, salesDocs, salesPayments, `zoho_items`, `sureship_ships`. Training Management: a quote Zoho can't give
+     isn't asked again for 6 h (`quoteMissingAt`).
+   - `pageFirst.ts`: the page's own requests go first. Shared background loads (store, trainings, Zoho meta, reminders,
+     sync heartbeat) wait for the page (`afterPage`, 20 s cap; at once on Overview / Calendar / Follow-ups) and use
+     `bgFetch` (never on the loading bar). Polls sleep while the tab is hidden. Visits counted per browser
+     (`th.pageUse.v1`, halves weekly); after 8 s idle the top 3 other pages are prefetched and Accounts / Trainings /
+     Overview main lists made ready (`readyAhead` / `loadMain`, used if < 5 min old, then refreshed quietly).
+   - `analytics/source.ts copyTable(name)`: one table of the Analytics copy instead of the whole 2.3 MB. Accounts
+     (invoiceItems), Quotations (quotes, invoices, salespersons), Logistics PI items (salesOrderItems).
+   - Measured live: Accounts **22 s → ~8 s**. The rest is the throttled database; the lasting fix is a paid Atlas tier
+     (from ~$10/month), which the colleague who owns the Cluster0 account must change.
+6. Fixed two lost backslashes from node patch scripts (`isZohoId`, the Call link). Patch with the Edit tool, not template
+   literals.
+
+**Still open:** Accounts finance person live check with the owner; "From the PO" on a new PO; Total Supply Gmail + one
+test send to the owner's email; Zia "5% more" test on Dashboard Testing; maybe trim the remaining Accounts load (8 s).
+
+---
+
+## Earlier: session 44, Thu 3 Dec 2026
 
 _Same rules as below (push only on "push"; short plain replies; no secrets printed; no test data in cardEvents; repo
 PUBLIC: made-up data only in code/tests). Jasmeet (he/him) typed most of this session. After a push: **Ctrl+Shift+R**._
