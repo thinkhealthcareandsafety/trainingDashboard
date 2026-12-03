@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { AGE_BUCKETS, type AccCustomer, type AccInvoice, type AgeKey, type Finance, type FinanceChoices, type Marks, type Note, type OverdueSummary, type SortKey, bucketOf, daysLate, filterCustomers, overdueSummary, sortCustomers } from "@/lib/accountsRules";
 import { fmtDate, fmtINR } from "@/lib/dates";
 import { zohoUrl } from "@/lib/zohoLinks";
@@ -167,8 +167,8 @@ function Customer({ c, onOpen, onFinance }: { c: AccCustomer; onOpen: (i: AccInv
           <h2 className="truncate text-[18px] font-semibold tracking-tight text-ink" title={c.name}>{c.name}</h2>
           <p className="mt-0.5 text-[14.5px] text-ink-2"><b className="num text-[16px] font-semibold text-ink">{fmtINR(c.owed)}</b> due · {plural(c.invoices.length, "invoice")}</p>
           <MiniAge c={c} />
+          <div className="mt-3"><FinanceLine customerId={c.id} customer={c.name} f={c.finance} onSave={onFinance} /></div>
         </div>
-        <div className="w-full sm:w-auto sm:max-w-sm"><FinanceLine customerId={c.id} f={c.finance} onSave={onFinance} /></div>
       </div>
       <div className="mt-4 grid gap-2.5 [grid-template-columns:repeat(auto-fill,minmax(13rem,1fr))]">
         {c.invoices.map((i) => <Chip key={i.id} i={i} fallback={c.finance} onClick={() => onOpen(i)} />)}
@@ -183,14 +183,36 @@ const linkCls = "rounded-md px-1.5 py-0.5 text-[13.5px] font-semibold text-brand
  * The customer's finance person, with one-tap Call / Email; Change (or + Finance person) opens the Finance person dropdown:
  * their Finance contacts in Zoho, or + Add new (owner, 3 Dec). Saving also adds a new one to the customer in Zoho.
  */
-function FinanceLine({ customerId, f, from, onSave }: { customerId: string; f?: Finance; from?: string; onSave: (f: Finance) => Promise<string | null> }) {
+function FinanceLine({ customerId, customer, f, from, onSave, inline = false }: { customerId: string; customer?: string; f?: Finance; from?: string; onSave: (f: Finance) => Promise<string | null>; inline?: boolean }) {
   const [edit, setEdit] = useState(false);
   const [v, setV] = useState<Finance | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const open = () => { setV(f ?? null); setErr(""); setEdit(true); };
+  const close = useCallback(() => setEdit(false), []);
   const save = async () => { if (!v) return; setBusy(true); const e = await onSave({ name: v.name.trim(), phone: v.phone.trim(), email: v.email.trim() }); setBusy(false); if (e) setErr(e); else setEdit(false); };
-  if (!edit) return f ? (
+  const form = (
+    <div className="space-y-3">
+      <FinanceSelect customerId={isZohoId(customerId) ? customerId : undefined} value={f ?? null} onChange={setV} onPI="now" />
+      {err && <p className="text-[13.5px] text-high">{err}</p>}
+      <div className="flex justify-end gap-2">
+        <button type="button" className={btn.quiet} onClick={close}>Cancel</button>
+        <button type="button" className={btn.primary} onClick={save} disabled={busy || !v?.name.trim()}>{busy ? "Saving…" : "Save"}</button>
+      </div>
+    </div>
+  );
+  // On the cards (owner, 3 Dec: "a button and a popup instead of ruining the card space"): the choice opens in a window.
+  // In the invoice window it stays in place (a window over a window would close both on Esc).
+  if (edit && inline) return <div className="sm:w-80">{form}</div>;
+  const popup = edit && (
+    <Modal open onClose={close} title={f ? "Change finance person" : "Add finance person"}>
+      {customer && <p className="-mt-1 mb-3 truncate text-[14px] text-muted" title={customer}>{customer}</p>}
+      {form}
+    </Modal>
+  );
+  return f ? (
+    <>
+    {popup}
     <div className="min-w-0 text-[14px]">
       <p className="truncate text-ink"><span className="text-muted">Finance: </span><span className="font-medium">{f.name || "—"}</span>{from && <span className="text-[13px] text-muted"> · {from}</span>}</p>
       <p className="mt-0.5 flex flex-wrap items-center gap-1">
@@ -199,16 +221,14 @@ function FinanceLine({ customerId, f, from, onSave }: { customerId: string; f?: 
         <button type="button" className="rounded-md px-1.5 py-0.5 text-[13.5px] text-muted hover:text-ink" onClick={open}>Change</button>
       </p>
     </div>
-  ) : <button type="button" onClick={open} className="text-[14px] font-semibold text-brand hover:underline">+ Finance person</button>;
-  return (
-    <div className="space-y-1.5 sm:w-72">
-      <FinanceSelect customerId={isZohoId(customerId) ? customerId : undefined} value={f ?? null} onChange={setV} onPI="now" />
-      {err && <p className="text-[13px] text-high">{err}</p>}
-      <div className="flex justify-end gap-1">
-        <button type="button" className="h-8 rounded-md px-2 text-[13.5px] text-muted hover:text-ink" onClick={() => setEdit(false)}>Cancel</button>
-        <button type="button" className={`${btn.primary} !h-8 !px-3 !text-[13.5px]`} onClick={save} disabled={busy || !v?.name.trim()}>{busy ? "Saving…" : "Save"}</button>
-      </div>
-    </div>
+    </>
+  ) : (
+    <>
+      {popup}
+      <button type="button" onClick={open} className={`${btn.ghost} !h-8 !px-3.5 !text-[13.5px]`}>
+        <span aria-hidden className="text-[15px] leading-none">+</span> Add finance person
+      </button>
+    </>
   );
 }
 
@@ -377,7 +397,7 @@ function Details({ c, i, error, onMark, onNote, onFinance, onGo, onClose }: {
       )}
       <dl className="divide-y divide-line rounded-xl border border-line px-3">
         {row("Customer name", <span className="font-semibold">{c.name}</span>)}
-        {row("Finance contact", <FinanceLine customerId={c.id} f={i.finance ?? c.finance} from={i.financeFrom ? FROM[i.financeFrom] : c.finance ? "customer's usual" : undefined} onSave={onFinance} />)}
+        {row("Finance contact", <FinanceLine customerId={c.id} f={i.finance ?? c.finance} from={i.financeFrom ? FROM[i.financeFrom] : c.finance ? "customer's usual" : undefined} onSave={onFinance} inline />)}
         {row("Invoice number", <span className="num font-semibold">{i.number}</span>)}
         {row("Invoice date", day(i.date))}
         {row("Due date", <>{i.due ? day(i.due) : "—"}{late > 0 && <span className="ml-2 rounded-full bg-medium-bg px-2.5 py-0.5 text-[13.5px] font-semibold text-medium">{late} days late</span>}</>)}
