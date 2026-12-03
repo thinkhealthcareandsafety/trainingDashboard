@@ -1,6 +1,70 @@
 # Handoff — ThinkHealth Training Dashboard
 
-## Latest: side session 41, Wed 2 Dec 2026 — read this block first, then the session 42 block below
+## Latest: session 43, Wed 2 – Thu 3 Dec 2026 — read this block first
+
+_Same rules: **push only on "push"; short replies in plain words**; never print or ask for PINs / passwords / App
+Passwords / tokens / API keys; never write test data to cardEvents; repo is PUBLIC (no customer data, logins, bank
+numbers or GSTINs in code or tests: made-up data only). Owner: Sumit; Jasmeet (he/him) may type. After a push, tell them
+**Ctrl+Shift+R**. Owner's taste: little text, no big headings, folded details, bigger fonts, **no red except errors**
+(amber for "late"), ask before building anything big; they reject "dashboard figures" that don't help them act._
+
+**All pushed, last `da15f3c`** (plus this handoff commit). 476 tests pass. Done, in order:
+
+1. **Total Supply** (`bc9aa33`, `dc2ea51`): a TS quotation carries only its own PDF (no brochures / attachments, also
+   refused server-side). The separate TS step is gone: **"Total Supply too"** tick box next to Send on the quote email →
+   **Send both** (ours via Zoho, then TS's from its Gmail to the same To, **no Cc**, same template at TS prices).
+   Gmail connected? **Still unknown** (no browser here; DB had 0 TS sends on 2 Dec) — owner to check the tag.
+2. **Invoice converter** (`b5697ae`, `bdaa675`, `a3274fe`): an e-way bill made in Zoho brings **Zoho's own PDF**
+   (`GET /ewaybills/{id}?accept=pdf`, live, never attached; "PDF from Zoho · Open"; merged/DSC PDFs use it); files named
+   `EWB_<no>.pdf` count as the e-way bill (`isEwayFile`); "PDF attached" opens a preview (`?view=<inv>&part=po|eway|invoice`).
+3. **Accounts → Overdue invoices** (new section above Sales; `/accounts`, `components/Accounts.tsx`, `lib/accounts.ts`,
+   `lib/accountsRules.ts`, `api/accounts`; same people as the converter). After several rounds (`76648d6` … `0be9c39`):
+   customers **top to bottom**, sort Newest / Biggest due / Most late (remembered); tile = invoice no., amount due, days
+   late, "Not submitted / Not emailed" tags, note icon; window = customer, finance contact (Call / Email / Change, earlier
+   ones as choices), invoice no./date, due + days late, Billed / Payment done / Remaining, Delivered (Completed for
+   training; SureShip's date when it has one), "Is the invoice submitted / emailed? Check if yes", Expected payment date
+   (shows due date until picked), **Preview invoice**, Open in Zoho Books, **Notes** (who + when, last 50), ‹ › / arrow keys.
+   Marks in Mongo `accountsInvoices`; finance people in `accountsFinance` (`{ list }`, newest = default). Owner **removed**
+   the stat tiles / age bar / filter chips — don't bring them back. Foreign-currency invoices show as ₹ (our copy has no
+   currency) — offered to fix, no answer.
+4. **Loader** (`f818084`, `4a7d288`): each request counts ≤ 60 s, slim bar + pill; Overdue invoices no longer waits for
+   SureShip (Render sleeps) — uses the kept copy. Sliding-board hooks moved to `components/columnWindow.tsx`.
+5. **Finance person on PIs** (`b9fd7ea`, `3d743af`): owner added 3 **required** PI fields in Zoho (Finance Person's
+   Name / Number / Email, ids …284103/106/109, in `PI_FIELDS`). Convert to PI (Trainings) and Make PI (Logistics) fill
+   the customer's last one silently; none known → 409 `needFinance` → `FinancePicker` box (their Zoho contacts or type).
+   Every finance person used (Accounts, PI editor, new PI) is saved in Zoho as a contact person, designation **Finance**
+   (`upsertContactPerson` in quotations.ts, shared with the coordinator flow); name-only isn't sent to Zoho; Zoho only
+   called for a new/changed person. Memory: `project_finance_person.md`.
+6. **PO reading** (`5e2d6ac`, `da15f3c`):
+   - **Claude reading built but OFF**: needs `ANTHROPIC_API_KEY` on Vercel (owner hasn't added it; asked "can't I use my
+     Claude subscription?" → no, API is billed separately, ~₹2–5/PO). When on: new POs `ai.state = "due"`, the page asks
+     `aiRead` one at a time; `lib/poRead.ts` (claude-opus-5-5, structured output, server-side fallback). Deps added:
+     `@anthropic-ai/sdk`, `zod`.
+   - **Free pattern reading (live)**: `lib/poPatterns.ts` fills the same `PoRead` shape (`ai.by = "patterns"`): buyer
+     GSTIN (ours = the one on ≥ half the stored POs, `oursFrom`, kv `po_our_gstin` daily — not in code), payment terms in
+     the PO's words, credit days, grand total. Measured on 88 stored PO texts (`poScans`): buyer GST 84, payment terms 82,
+     days 76, total 73; **items still 55/88**. Scans: browser now reads the first **3 pages** (`readPages`).
+   - Customers now keep `gst` + `paymentTerms` from the Zoho sync (fills at the next full sync). Customer found by GST
+     (`customerHow: "gst"`). Order pane **From the PO** (buyer, GST ✓/differs, total, payment, remarks; amber warnings for
+     GST or price ≠ Zoho / picked quote). **Make PI** takes the PO's prices per matched item + payment terms (days as
+     `payment_terms` / label "Net N" or "100% Advance", wording in notes).
+7. **Checked, nothing to do:** SureShip has **no archived** shipments (854 live); the 41 invoiced orders with no timeline
+   simply aren't in SureShip (booking gap). `SESSION_SECRET` missing on Vercel is fine (stable fallback in `pins.ts`).
+
+**Open / watch:**
+1. **Live checks with the owner** (all write to Zoho): Accounts finance person → contact "Finance" appears in Zoho; Make PI
+   for that customer → no box, 3 fields filled; customer with none → box appears; PI editor saves the fields.
+2. **Watch:** Zoho may refuse the PI's phone format (then send digits only) or the custom `payment_terms_label` (then pick
+   a saved Zoho term); setting a PO number on an *old* PI (`setPiPo`, single-field endpoint) might now be refused.
+3. **Item reading** is the weak spot (62%): the misses have jumbled column order / OCR noise — offered layout-by-layout work.
+4. Total Supply Gmail + one test send to the owner's email; Zia "5% more" test; whether Zia's prices should update the
+   Zoho quote (asked, no answer).
+5. Owner may add `ANTHROPIC_API_KEY` later (steps given: console.anthropic.com → billing + key → Vercel env → Redeploy).
+6. Older: mini PC auto-login / sleep / BIOS + sign test; repo still PUBLIC (remind); Vercel CPU check.
+
+---
+
+## Earlier: side session 41, Wed 2 Dec 2026
 
 _Same rules: **push only on "push"; short replies in plain words**; never print or ask for PINs / passwords / App
 Passwords / tokens; never write test data to cardEvents; repo is PUBLIC (no customer data, logins or bank numbers in code
