@@ -1,0 +1,107 @@
+// Zoho Books custom function fill_finance_person (Sales Order = our PI). Owner, 3 Dec 2026.
+// Fills the 3 Finance fields from the customer's Finance contact person: the one ticked on the PI, else the only one.
+// Fields already filled are left alone. Workflow rule: Sales Order, Created or Edited, Finance Person's Name is empty.
+// Uses the Zoho Books connection "financepi" (contacts.READ, salesorders.UPDATE).
+F_NAME = "982417000025284103";
+F_PHONE = "982417000025284106";
+F_EMAIL = "982417000025284109";
+orgId = organization.get("organization_id");
+soId = salesorder.get("salesorder_id");
+customerId = salesorder.get("customer_id");
+already = false;
+cfs = salesorder.get("custom_fields");
+if(cfs != null)
+{
+	for each  cf in cfs
+	{
+		if(cf.get("customfield_id").toString() == F_NAME && cf.get("value") != null && cf.get("value").toString().trim() != "")
+		{
+			already = true;
+		}
+	}
+}
+if(already == false)
+{
+	resp = zoho.books.getRecordsByID("Contacts",orgId,customerId,"financepi");
+	contact = resp.get("contact");
+	people = list();
+	if(contact != null && contact.get("contact_persons") != null)
+	{
+		people = contact.get("contact_persons");
+	}
+	finance = list();
+	for each  p in people
+	{
+		desig = "";
+		if(p.get("designation") != null)
+		{
+			desig = p.get("designation").toString().toLowerCase();
+		}
+		if(desig.contains("finance"))
+		{
+			finance.add(p);
+		}
+	}
+	ticked = "";
+	if(salesorder.get("contact_persons") != null)
+	{
+		ticked = salesorder.get("contact_persons").toString();
+	}
+	chosen = null;
+	for each  p in finance
+	{
+		if(chosen == null && ticked.contains(p.get("contact_person_id").toString()))
+		{
+			chosen = p;
+		}
+	}
+	if(chosen == null && finance.size() == 1)
+	{
+		chosen = finance.get(0);
+	}
+	if(chosen != null)
+	{
+		first = "";
+		last = "";
+		phone = "";
+		email = "";
+		if(chosen.get("first_name") != null)
+		{
+			first = chosen.get("first_name").toString();
+		}
+		if(chosen.get("last_name") != null)
+		{
+			last = chosen.get("last_name").toString();
+		}
+		if(chosen.get("mobile") != null)
+		{
+			phone = chosen.get("mobile").toString().trim();
+		}
+		if(phone == "" && chosen.get("phone") != null)
+		{
+			phone = chosen.get("phone").toString().trim();
+		}
+		if(chosen.get("email") != null)
+		{
+			email = chosen.get("email").toString().trim();
+		}
+		fields = list();
+		fields.add({"customfield_id":F_NAME,"value":(first + " " + last).trim()});
+		if(phone != "")
+		{
+			fields.add({"customfield_id":F_PHONE,"value":phone});
+		}
+		if(email != "")
+		{
+			fields.add({"customfield_id":F_EMAIL,"value":email});
+		}
+		update = Map();
+		update.put("custom_fields",fields);
+		res = zoho.books.updateRecord("SalesOrders",orgId,soId,update,"financepi");
+		info res.get("message");
+	}
+	else
+	{
+		info "No single Finance contact (or several and none ticked): left for the user";
+	}
+}
