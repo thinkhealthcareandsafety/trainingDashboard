@@ -106,3 +106,52 @@ test("courier updates in plain words (owner, 2 Dec)", () => {
   assert.equal(cpText("IN_TRANSIT"), "In transit");
   assert.equal(cpText("Picked up from Pune"), "Picked up from Pune");
 });
+
+// Layouts added 3 Dec (item reading went from 17 to 58 of 88 stored POs adding up to their total). Made-up POs.
+
+test("SAP rows numbered 10, 20 with the price on a later line; a row's tax and address lines aren't its name", () => {
+  const text = [
+    "Sr.No. Material / Service", "Description", "Qty. UoM Plant Unit Rate", "(in INR)", "Amount",
+    "10 100234", "Pocket CPR Mask - 90189099", "Taxes:ITC-IGST 18%", "3.000 1 /EA Pune Office", "Some Road, Block 2", "411001 Pune", "1,150.00 3,450.00",
+    "20 100235", "Burn Gel 50 ml", "Taxes:ITC-IGST 18%", "2.000 1 /EA Mumbai Office", "122015 Mumbai", "240.00 480.00",
+    "Basic Amount 3,930.00",
+  ].join("\n");
+  assert.deepEqual(poLines(text).map((l) => [l.text, l.qty, l.rate]), [["Pocket CPR Mask", 3, 1150], ["Burn Gel 50 ml", 2, 240]]);
+});
+
+test("figures run together, the amount with GST in it, the row number after the price", () => {
+  const text = [
+    "SNo Item Description Qty/UOM Unit Price", "(INR)", "Tax % Tax", "Amount", "Total Amount", "(INR)",
+    "4,500.00SGST", "@2.5%", "CGST @", "2.5%",
+    "2 NOSDemo AED Trainer Unit", "Adult and Child", "45,000.001 94,500.00",
+    "2 NOSAED HANDY KIT 800.002 1,888.00",
+    "Grand Total : 96,388.00",
+  ].join("\n");
+  assert.deepEqual(poLines(text).map((l) => [l.qty, l.rate]), [[2, 45000], [2, 800]]);
+  assert.match(poLines(text)[0].text, /^Demo AED Trainer Unit/);
+});
+
+test("a portal's rows: Rs stuck to the figures, buttons and dates left out of the name", () => {
+  const text = [
+    "# Item Product Desc. HSN", "code", "Pack/", "Size Qty Unit Unit price Tax Amount",
+    "1 01 * Demo Battery Pack-", "Best before-", "2031-05-31", "/ 2.00 EA Rs10,000.00 Rs3,600.00 Rs23,600.00 Edit", "Line Edit", "Alloc",
+    "2 02 * Demo Pads", "/ 1.00 EA Rs5,000.00 Rs900.00 Rs5,900.00 Edit",
+    "Sub Total: Rs25,000.00",
+  ].join("\n");
+  assert.deepEqual(poLines(text).map((l) => [l.qty, l.rate]), [[2, 10000], [1, 5000]]);
+  assert.doesNotMatch(poLines(text)[0].text, /Edit|Rs|2031/);
+});
+
+test("columns out of order, a PO printed twice, the qty taken for a row number", () => {
+  assert.deepEqual(poLines("Disc Tax%Item Description Amount Unit Pr. UnitQTY\n0.000 3,000.005.00 18.00 540.00600.00DEMO WALKIE TALKIE\nEach\nTotal Excl GST: 3,000.00")
+    .map((l) => [l.qty, l.rate]), [[5, 600]]);
+  const once = ["Description Quantity Unit Price Total", "Demo Stretcher 2 4,000.00 8,000.00", "Grand Total 8,000.00"];
+  assert.equal(poLines([...once, ...once].join("\n")).length, 1);
+  const lines = poLines(["SI No Item Code Description QTY Rate Amount", "1 NOS 5.00 %Demo Pad Set 20000.00 20000.001 0.00", "1 NOS 18.00 %Transport Charges 300.00 300.002 0.00", "Sub Total 20300.00"].join("\n"));
+  assert.deepEqual(lines.map((l) => [l.text, l.qty, l.rate]), [["Demo Pad Set", 1, 20000], ["Transport Charges", 1, 300]]);
+});
+
+test("1 × 242 isn't 243; GST-inclusive amounts count", () => {
+  assert.deepEqual(qtyRate([2, 1, 242, 243, 4208, 8416]), { qty: 2, rate: 4208, amount: 8416 });
+  assert.deepEqual(qtyRate([1, 79000, 82950]), { qty: 1, rate: 79000, amount: 82950 });
+});

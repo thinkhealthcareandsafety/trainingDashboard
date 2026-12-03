@@ -68,14 +68,14 @@ export function paymentTermsOf(text: string): string {
 const n2 = (s: string) => Number(s.replace(/[,\s]/g, ""));
 /**
  * The PO's grand total: the figure after "grand total", "total PO / order amount / value", "PO value", "net payable" or
- * "amount payable" (the last such), else the largest figure on a line starting "Total".
+ * "amount payable" or "final amount" (the last such), else the largest figure on a line starting "Total" or with "Total :".
  */
 export function totalOf(text: string): number | null {
-  const LABEL = /(grand\s*total|total\s*(po|order|purchase\s*order)?\s*(amount|value)|(po|order)\s*(value|amount)|net\s*(payable|amount)|amount\s*payable|total\s*\(?(inr|rs\.?|₹)\)?|total\s*(incl|including)[^\n\d]{0,20})[^\d\n]{0,30}(\d[\d,]*(?:\.\d{1,2})?)/gi;
+  const LABEL = /(grand\s*total|final\s*amount|total\s*(po|order|purchase\s*order)?\s*(amount|value)|(po|order)\s*(value|amount)|net\s*(payable|amount)|amount\s*payable|total\s*\(?(inr|rs\.?|₹)\)?|total\s*(incl|including)[^\n\d]{0,20})[^\d\n]{0,30}(\d[\d,]*(?:\.\d{1,2})?)/gi;
   const ok = (v: number) => Number.isFinite(v) && v > 0;
   const labelled = [...text.matchAll(LABEL)].map((m) => n2(m[m.length - 1])).filter(ok);
   if (labelled.length) return labelled[labelled.length - 1];
-  const totals = text.split(/\r?\n/).filter((l) => /^\s*total\b/i.test(l)).flatMap((l) => [...l.matchAll(/\d[\d,]*\.\d{2}\b|\d{1,3}(?:,\d{2,3})+\b/g)].map((m) => n2(m[0]))).filter(ok);
+  const totals = text.split(/\r?\n/).filter((l) => /^\s*total\b|(?<!sub\s?)\btotal\s*:/i.test(l)).flatMap((l) => [...l.matchAll(/\d[\d,]*\.\d{2}\b|\d{1,3}(?:,\d{2,3})+\b/g)].map((m) => n2(m[0]))).filter(ok);
   return totals.length ? Math.max(...totals) : null;
 }
 
