@@ -263,7 +263,7 @@ export async function addContactPerson(p: { contactId: string; firstName: string
 export async function upsertContactPerson(p: { contactId: string; firstName: string; lastName: string; email: string; phone: string }, designation: string): Promise<{ id: string; existed: boolean }> {
   const c = await (await kv()).findOne({ _id: KEY });
   if (!c) throw new Error("Zoho Books isn't connected for quotations yet — Admin connects it once");
-  type Person = { contact_person_id?: unknown; email?: string; designation?: string; mobile?: string; phone?: string; first_name?: string; last_name?: string };
+  type Person = { contact_person_id?: unknown; email?: string; designation?: string; department?: string; mobile?: string; phone?: string; first_name?: string; last_name?: string };
   const people = async () => (((await books(c, "GET", `/contacts/${p.contactId}`)).contact as { contact_persons?: Person[] } | undefined)?.contact_persons ?? []);
   const digits = (x?: string) => (x ?? "").replace(/\D/g, "").slice(-10);
   const email = p.email.trim().toLowerCase();
@@ -272,10 +272,13 @@ export async function upsertContactPerson(p: { contactId: string; firstName: str
   const had = (await people()).find(mine);
   if (had?.contact_person_id) {
     const id = String(had.contact_person_id);
-    const same = (had.first_name ?? "") === p.firstName && (had.last_name ?? "") === p.lastName && (!p.phone || digits(had.mobile) === digits(p.phone)) && Boolean(had.designation?.trim());
+    // Someone kept as Finance whose designation is something else ("HR Manager"): Department "Finance" marks them, so the
+    // finance dropdowns (ours and Zoho's workflow) find them (owner, 3 Dec: Designation or Department).
+    const dept = designation === "Finance" && Boolean(had.designation?.trim()) && !/financ/i.test(`${had.designation} ${had.department ?? ""}`) && !had.department?.trim();
+    const same = !dept && (had.first_name ?? "") === p.firstName && (had.last_name ?? "") === p.lastName && (!p.phone || digits(had.mobile) === digits(p.phone)) && Boolean(had.designation?.trim());
     if (!same) await books(c, "PUT", `/contacts/contactpersons/${id}`, {}, {
       contact_id: p.contactId, first_name: p.firstName, last_name: p.lastName, ...(email ? { email } : {}), ...(p.phone ? { mobile: p.phone } : {}),
-      ...(had.designation?.trim() ? {} : { designation }),
+      ...(had.designation?.trim() ? {} : { designation }), ...(dept ? { department: "Finance" } : {}),
     }).catch(noRight);
     return { id, existed: true };
   }
@@ -291,12 +294,12 @@ export async function upsertCoordinator(p: { contactId: string } & Coordinator):
 }
 
 /** The customer's contact persons (name, mobile, email): the choices when a PI needs a finance person. */
-export async function contactPeople(contactId: string): Promise<{ name: string; phone: string; email: string; designation: string }[]> {
+export async function contactPeople(contactId: string): Promise<{ name: string; phone: string; email: string; designation: string; department: string }[]> {
   const c = await (await kv()).findOne({ _id: KEY });
-  if (!c) return [];
-  type Person = { first_name?: string; last_name?: string; email?: string; mobile?: string; phone?: string; designation?: string };
+  if (!c) throw new Error("Zoho Books isn't connected for quotations yet — Admin connects it once");
+  type Person = { first_name?: string; last_name?: string; email?: string; mobile?: string; phone?: string; designation?: string; department?: string };
   const list = (((await books(c, "GET", `/contacts/${contactId}`)).contact as { contact_persons?: Person[] } | undefined)?.contact_persons ?? []);
-  return list.map((x) => ({ name: [x.first_name, x.last_name].filter(Boolean).join(" ").trim(), phone: String(x.mobile || x.phone || ""), email: String(x.email ?? ""), designation: String(x.designation ?? "") })).filter((x) => x.name || x.email);
+  return list.map((x) => ({ name: [x.first_name, x.last_name].filter(Boolean).join(" ").trim(), phone: String(x.mobile || x.phone || ""), email: String(x.email ?? ""), designation: String(x.designation ?? ""), department: String(x.department ?? "") })).filter((x) => x.name || x.email);
 }
 
 export async function createCustomer(n: NewCustomer & { stateName: string }): Promise<{ id: string; name: string }> {

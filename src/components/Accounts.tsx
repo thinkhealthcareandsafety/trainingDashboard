@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { type AccCustomer, type AccInvoice, type Finance, type Marks, type Note, type SortKey, sortCustomers } from "@/lib/accountsRules";
+import { type AccCustomer, type AccInvoice, type Finance, type FinanceChoices, type Marks, type Note, type SortKey, sortCustomers } from "@/lib/accountsRules";
 import { fmtDate, fmtINR } from "@/lib/dates";
 import { zohoUrl } from "@/lib/zohoLinks";
 import { Modal, Segmented, btn, inputCls } from "./ui";
+import { FinanceSelect, loadFinanceChoices } from "./FinancePicker";
 
 /*
  * Accounts → Overdue invoices (owner, 2 Dec), made for chasing payments: search, one summary line and a sort (newest /
@@ -23,6 +24,16 @@ const SORT_KEY = "th.accounts.sort";
 const SORTS: { value: SortKey; label: string }[] = [{ value: "newest", label: "Newest" }, { value: "due", label: "Biggest due" }, { value: "late", label: "Most late" }];
 
 type Res = { customers: AccCustomer[]; error?: string };
+const isZohoId = (id: string) => /^d{6,25}$/.test(id);
+/**
+ * The customer's finance person (owner, 3 Dec): the one on their newest invoice's PI, else their Finance contact in Zoho
+ * once read, else the one we used last. An invoice without its own shows this one.
+ */
+const withZoho = (c: AccCustomer, z?: FinanceChoices): AccCustomer => {
+  const fromInvoice = c.invoices.find((i) => i.finance)?.finance;
+  return { ...c, finance: fromInvoice ?? (z ? z.pick ?? z.choices[0] : c.finance) };
+};
+const FROM = { here: "set here", pi: "from its PI" } as const;
 const post = (body: unknown) => fetch("/api/accounts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((x) => x.json()).catch(() => ({ error: "Couldn't reach the server" }));
 
 export function Accounts() {
@@ -31,23 +42,31 @@ export function Accounts() {
   const [sort, setSort] = useState<SortKey>("newest");
   const [error, setError] = useState("");
   const [open, setOpen] = useState<{ c: string; i: string } | null>(null);
+  const [zoho, setZoho] = useState<Record<string, FinanceChoices>>({});
   useEffect(() => {
     try { const s = localStorage.getItem(SORT_KEY); if (s === "due" || s === "late") setSort(s); } catch {}
-    fetch("/api/accounts").then((r) => r.json()).then((j: Res) => setRes(j)).catch(() => setRes({ customers: [], error: "Couldn't reach the server" }));
+    fetch("/api/accounts").then((r) => r.json()).then((j: Res) => {
+      setRes(j);
+      // Then each customer's Finance contacts from Zoho (the invoices don't wait for it).
+      const ids = (j.customers ?? []).map((c) => c.id).filter(isZohoId);
+      if (ids.length) loadFinanceChoices(ids).then(setZoho).catch(() => {});
+    }).catch(() => setRes({ customers: [], error: "Couldn't reach the server" }));
   }, []);
+  const customers = useMemo(() => (res?.customers ?? []).map((c) => withZoho(c, zoho[c.id])), [res, zoho]);
   const pickSort = (s: SortKey) => { setSort(s); try { localStorage.setItem(SORT_KEY, s); } catch {} };
 
   const shown = useMemo(() => {
     const k = q.trim().toLowerCase();
-    const list = (res?.customers ?? []).flatMap((c) => {
-      const hit = !k || c.name.toLowerCase().includes(k) || Boolean(c.finance && `${c.finance.name} ${c.finance.email} ${c.finance.phone}`.toLowerCase().includes(k));
-      const invoices = hit ? c.invoices : c.invoices.filter((i) => i.number.toLowerCase().includes(k));
+    const list = customers.flatMap((c) => {
+      const has = (f?: Finance) => Boolean(f && `${f.name} ${f.email} ${f.phone}`.toLowerCase().includes(k));
+      const hit = !k || c.name.toLowerCase().includes(k) || has(c.finance);
+      const invoices = hit ? c.invoices : c.invoices.filter((i) => i.number.toLowerCase().includes(k) || has(i.finance));
       return invoices.length ? [{ ...c, invoices, owed: invoices.reduce((n, i) => n + i.balance, 0) }] : [];
     });
     return sortCustomers(list, sort);
-  }, [res, q, sort]);
+  }, [customers, q, sort]);
   const count = shown.reduce((n, c) => n + c.invoices.length, 0), owed = shown.reduce((n, c) => n + c.owed, 0);
-  const openC = open ? res?.customers.find((c) => c.id === open.c) : undefined;
+  const openC = open ? customers.find((c) => c.id === open.c) : undefined;
   const openI = openC?.invoices.find((i) => i.id === open?.i);
 
   const patchInvoice = (customerId: string, id: string, p: Partial<AccInvoice>) =>
@@ -73,6 +92,17 @@ export function Accounts() {
     if (r.error) return r.error;
     setRes((x) => x && { ...x, customers: x.customers.map((y) => (y.id === c.id ? { ...y, finance: r.finance ?? undefined, earlier: r.earlier?.length ? r.earlier : undefined } : y)) });
     setError(r.zohoError ? `${c.name}: saved here, but Zoho didn't add the contact (${r.zohoError})` : "");
+    if (isZohoId(c.id)) loadFinanceChoices([c.id], true).then((m) => setZoho((z) => ({ ...z, ...m }))).catch(() => {});
+    return null;
+  };
+
+  /** One invoice's finance person, typed or picked in its window: kept on that invoice, and added to the customer in Zoho. */
+  const saveInvoiceFinance = async (c: AccCustomer, i: AccInvoice, f: Finance): Promise<string | null> => {
+    const r = await post({ invoiceId: i.id, finance: f });
+    if (r.error) return r.error;
+    patchInvoice(c.id, i.id, { finance: r.finance ?? undefined, financeFrom: r.finance ? "here" : undefined });
+    setError(r.zohoError ? `${i.number}: saved here, but Zoho didn't add the contact (${r.zohoError})` : "");
+    if (isZohoId(c.id)) loadFinanceChoices([c.id], true).then((m) => setZoho((z) => ({ ...z, ...m }))).catch(() => {});
     return null;
   };
 
@@ -90,7 +120,7 @@ export function Accounts() {
         : shown.map((c) => <Customer key={c.id} c={c} onOpen={(i) => setOpen({ c: c.id, i: i.id })} onFinance={(f) => saveFinance(c, f)} />)}
       {openC && openI && (
         <Details key={openI.id} c={openC} i={openI} error={error} onMark={(m) => mark(openC, openI, m)} onNote={(t) => addNote(openC, openI, t)}
-          onFinance={(f) => saveFinance(openC, f)} onGo={(id) => setOpen({ c: openC.id, i: id })} onClose={() => setOpen(null)} />
+          onFinance={(f) => saveInvoiceFinance(openC, openI, f)} onGo={(id) => setOpen({ c: openC.id, i: id })} onClose={() => setOpen(null)} />
       )}
     </div>
   );
@@ -104,10 +134,10 @@ function Customer({ c, onOpen, onFinance }: { c: AccCustomer; onOpen: (i: AccInv
           <h2 className="truncate text-[17px] font-semibold text-ink" title={c.name}>{c.name}</h2>
           <p className="text-[14px] text-muted"><b className="num font-semibold text-ink">{fmtINR(c.owed)}</b> due · {c.invoices.length} {c.invoices.length === 1 ? "invoice" : "invoices"}</p>
         </div>
-        <div className="w-full sm:w-auto sm:max-w-sm"><FinanceLine f={c.finance} earlier={c.earlier} onSave={onFinance} /></div>
+        <div className="w-full sm:w-auto sm:max-w-sm"><FinanceLine customerId={c.id} f={c.finance} onSave={onFinance} /></div>
       </div>
       <div className="mt-3 grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(12rem,1fr))]">
-        {c.invoices.map((i) => <Chip key={i.id} i={i} onClick={() => onOpen(i)} />)}
+        {c.invoices.map((i) => <Chip key={i.id} i={i} fallback={c.finance} onClick={() => onOpen(i)} />)}
       </div>
     </section>
   );
@@ -116,52 +146,41 @@ function Customer({ c, onOpen, onFinance }: { c: AccCustomer; onOpen: (i: AccInv
 const linkCls = "rounded-md px-1.5 py-0.5 text-[13.5px] font-semibold text-brand hover:bg-brand-soft";
 
 /**
- * The customer's finance person, with one-tap Call / Email; or a small form to add / change it, with the ones used before
- * as one-tap choices. Saving also adds them to the customer in Zoho.
+ * The customer's finance person, with one-tap Call / Email; Change (or + Finance person) opens the Finance person dropdown:
+ * their Finance contacts in Zoho, or + Add new (owner, 3 Dec). Saving also adds a new one to the customer in Zoho.
  */
-function FinanceLine({ f, earlier, onSave }: { f?: Finance; earlier?: Finance[]; onSave: (f: Finance) => Promise<string | null> }) {
+function FinanceLine({ customerId, f, from, onSave }: { customerId: string; f?: Finance; from?: string; onSave: (f: Finance) => Promise<string | null> }) {
   const [edit, setEdit] = useState(false);
-  const [v, setV] = useState<Finance>({ name: "", phone: "", email: "" });
+  const [v, setV] = useState<Finance | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const open = () => { setV(f ?? { name: "", phone: "", email: "" }); setErr(""); setEdit(true); };
-  const save = async () => { setBusy(true); const e = await onSave(v); setBusy(false); if (e) setErr(e); else setEdit(false); };
+  const open = () => { setV(f ?? null); setErr(""); setEdit(true); };
+  const save = async () => { if (!v) return; setBusy(true); const e = await onSave({ name: v.name.trim(), phone: v.phone.trim(), email: v.email.trim() }); setBusy(false); if (e) setErr(e); else setEdit(false); };
   if (!edit) return f ? (
     <div className="min-w-0 text-[14px]">
-      <p className="truncate text-ink"><span className="text-muted">Finance: </span><span className="font-medium">{f.name || "—"}</span></p>
+      <p className="truncate text-ink"><span className="text-muted">Finance: </span><span className="font-medium">{f.name || "—"}</span>{from && <span className="text-[13px] text-muted"> · {from}</span>}</p>
       <p className="mt-0.5 flex flex-wrap items-center gap-1">
-        {f.phone && <a className={linkCls} href={`tel:${f.phone.replace(/[^\d+]/g, "")}`} title={f.phone}>Call {f.phone}</a>}
+        {f.phone && <a className={linkCls} href={`tel:${f.phone.replace(/[^d+]/g, "")}`} title={f.phone}>Call {f.phone}</a>}
         {f.email && <a className={`${linkCls} max-w-full truncate`} href={`mailto:${f.email}`} title={f.email}>Email</a>}
         <button type="button" className="rounded-md px-1.5 py-0.5 text-[13.5px] text-muted hover:text-ink" onClick={open}>Change</button>
       </p>
     </div>
   ) : <button type="button" onClick={open} className="text-[14px] font-semibold text-brand hover:underline">+ Finance person</button>;
-  const field = (k: keyof Finance, label: string, type = "text") => (
-    <input className={`${inputCls} !h-9 text-[14px]`} type={type} value={v[k]} onChange={(e) => setV((x) => ({ ...x, [k]: e.target.value }))} placeholder={label} aria-label={label} />
-  );
   return (
     <div className="space-y-1.5 sm:w-72">
-      {Boolean(earlier?.length) && (
-        <div className="flex flex-wrap gap-1">
-          <span className="w-full text-[12.5px] text-muted">Used before</span>
-          {earlier!.map((e, k) => <button key={k} type="button" className="rounded-full border border-line px-2.5 py-1 text-[13px] text-ink-2 hover:border-line-strong hover:text-ink" onClick={() => setV(e)} title={[e.phone, e.email].filter(Boolean).join(" · ")}>{e.name || e.email || e.phone}</button>)}
-        </div>
-      )}
-      {field("name", "Full name")}
-      {field("phone", "Contact number", "tel")}
-      {field("email", "Email address", "email")}
+      <FinanceSelect customerId={isZohoId(customerId) ? customerId : undefined} value={f ?? null} onChange={setV} onPI="now" />
       {err && <p className="text-[13px] text-high">{err}</p>}
-      <p className="text-[12px] text-muted">Also added to the customer in Zoho, and used on their next PI.</p>
       <div className="flex justify-end gap-1">
         <button type="button" className="h-8 rounded-md px-2 text-[13.5px] text-muted hover:text-ink" onClick={() => setEdit(false)}>Cancel</button>
-        <button type="button" className={`${btn.primary} !h-8 !px-3 !text-[13.5px]`} onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+        <button type="button" className={`${btn.primary} !h-8 !px-3 !text-[13.5px]`} onClick={save} disabled={busy || !v?.name.trim()}>{busy ? "Saving…" : "Save"}</button>
       </div>
     </div>
   );
 }
 
 /** An invoice tile: number, amount still due, days late, and what's not done yet in plain words. */
-function Chip({ i, onClick }: { i: AccInvoice; onClick: () => void }) {
+function Chip({ i, fallback, onClick }: { i: AccInvoice; fallback?: Finance; onClick: () => void }) {
+  const fin = i.finance ?? fallback;
   const late = lateBy(i.due);
   const tag = "rounded-full bg-surface px-2 py-0.5 text-[12px] font-medium text-ink-2 ring-1 ring-line";
   return (
@@ -174,6 +193,7 @@ function Chip({ i, onClick }: { i: AccInvoice; onClick: () => void }) {
         <span className="num text-[14.5px] font-semibold text-ink">{fmtINR(i.balance)}</span>
         <span className={`text-[13px] ${late > 60 ? "font-semibold text-medium" : "text-ink-2"}`}>{late ? `${late} days late` : `due ${day(i.due)}`}</span>
       </span>
+      {fin?.name && <span className="mt-1 block truncate text-[13px] text-ink-2" title={[fin.name, fin.phone, fin.email].filter(Boolean).join(" · ")}>{fin.name}</span>}
       {(!i.submitted || !i.emailed) && (
         <span className="mt-2 flex flex-wrap gap-1">{!i.submitted && <span className={tag}>Not submitted</span>}{!i.emailed && <span className={tag}>Not emailed</span>}</span>
       )}
@@ -239,7 +259,7 @@ function Details({ c, i, error, onMark, onNote, onFinance, onGo, onClose }: {
       )}
       <dl className="divide-y divide-line rounded-xl border border-line px-3">
         {row("Customer name", <span className="font-semibold">{c.name}</span>)}
-        {row("Finance contact", <FinanceLine f={c.finance} earlier={c.earlier} onSave={onFinance} />)}
+        {row("Finance contact", <FinanceLine customerId={c.id} f={i.finance ?? c.finance} from={i.financeFrom ? FROM[i.financeFrom] : c.finance ? "customer's usual" : undefined} onSave={onFinance} />)}
         {row("Invoice number", <span className="num font-semibold">{i.number}</span>)}
         {row("Invoice date", day(i.date))}
         {row("Due date", <>{i.due ? day(i.due) : "—"}{late > 0 && <span className="ml-2 rounded-full bg-medium-bg px-2.5 py-0.5 text-[13.5px] font-semibold text-medium">{late} days late</span>}</>)}

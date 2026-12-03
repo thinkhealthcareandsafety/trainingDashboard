@@ -2,8 +2,8 @@ import "server-only";
 import { db } from "./db";
 import type { ZItem } from "./zoho";
 import type { ShipLite } from "./poIntake";
-import { type AccCustomer, type AccInvoice, type Finance, type FinanceUse, type Marks, type Note, type NeedFinance, cleanFinance, cleanMarks, cleanNote, financeList, groupByCustomer, isOverdue, piFinance, sameAsCurrent, useFinance, zohoCanKeep } from "./accountsRules";
-export type { NeedFinance } from "./accountsRules";
+import { type AccCustomer, type AccInvoice, type Finance, type FinanceChoices, type FinanceUse, type Marks, type Note, type NeedFinance, cleanFinance, financeChoicesFrom, piFinanceOf, isFinanceContact, cleanMarks, cleanNote, financeList, groupByCustomer, isOverdue, piFinance, sameAsCurrent, useFinance, zohoCanKeep } from "./accountsRules";
+export type { FinanceChoices, NeedFinance } from "./accountsRules";
 import { piOf } from "./invoiceConverterRules";
 
 /*
@@ -19,7 +19,7 @@ import { piOf } from "./invoiceConverterRules";
  */
 
 type SalesRow = { _id: string; id: string; row: Record<string, unknown> };
-type MarkDoc = Marks & { _id: string; by?: string; at?: string; notes?: Note[] };
+type MarkDoc = Marks & { _id: string; by?: string; at?: string; notes?: Note[]; finance?: Finance };
 type FinanceDoc = { _id: string; list?: FinanceUse[]; name?: string; phone?: string; email?: string; by?: string; at?: string };
 export const FINANCE_DESIGNATION = "Finance";
 
@@ -65,6 +65,10 @@ export async function accountsBoard(): Promise<{ customers: AccCustomer[] }> {
     serviceInvoices(new Set(ids)),
   ]);
   const markOf = new Map(marks.map((m) => [m._id, m]));
+  // Each invoice's PI (its reference names it) and the finance person on that PI (owner, 3 Dec: "PI → invoice").
+  const piNumbers = [...new Set(rows.map((r) => piOf(r.row.reference_number)).filter((x): x is string => Boolean(x)))];
+  const piRows = piNumbers.length ? await (await db()).collection<SalesRow>("salesDocs").find({ kind: "salesorders", "row.salesorder_number": { $in: piNumbers } }, { projection: { "row.salesorder_number": 1, "row.cf_finance_person_s_name": 1, "row.cf_finance_person_s_number": 1, "row.cf_finance_person_s_email": 1 } }).toArray() : [];
+  const piFinance = new Map(piRows.flatMap((r) => { const f = piFinanceOf(r.row); return f ? [[String(r.row.salesorder_number).toLowerCase(), f] as const] : []; }));
   // SureShip's delivery per invoice number and per PI (its shipment carries one or both).
   const deliveredBy = new Map<string, string>();
   for (const s of ships) {
@@ -77,12 +81,14 @@ export async function accountsBoard(): Promise<{ customers: AccCustomer[] }> {
     const pi = piOf(r.row.reference_number);
     const shipped = kind === "goods" ? deliveredBy.get(number.toLowerCase()) ?? (pi ? deliveredBy.get(pi.toLowerCase()) : undefined) : undefined;
     const doneOn = m.doneOn ?? shipped;
+    const fromPi = pi ? piFinance.get(pi.toLowerCase()) : undefined;
+    const fin = m.finance ? { finance: m.finance, financeFrom: "here" as const } : fromPi ? { finance: fromPi, financeFrom: "pi" as const } : {};
     return {
       customerId: String(r.row.customer_id ?? r.row.customer_name ?? ""), customerName: String(r.row.customer_name ?? ""),
       id, number, date: String(r.row.date ?? "").slice(0, 10), due: String(r.row.due_date ?? "").slice(0, 10),
       total: Number(r.row.total) || 0, balance: Number(r.row.balance) || 0, kind,
       delivered: m.delivered ?? Boolean(shipped), ...(doneOn ? { doneOn } : {}), ...(!m.doneOn && shipped ? { fromSureship: true } : {}),
-      submitted: Boolean(m.submitted), emailed: Boolean(m.emailed), ...(m.epd ? { epd: m.epd } : {}), ...(m.notes?.length ? { notes: m.notes } : {}),
+      submitted: Boolean(m.submitted), emailed: Boolean(m.emailed), ...(m.epd ? { epd: m.epd } : {}), ...(m.notes?.length ? { notes: m.notes } : {}), ...fin,
     };
   });
   const fin = new Map(finance.map((d) => [d._id, financeList(d).map(({ name, phone, email }) => ({ name, phone, email }))]));
@@ -97,8 +103,8 @@ export async function markInvoice(invoiceId: string, raw: unknown, by: string): 
   if (!inv) throw new Error("That invoice isn't in our copy of Zoho. Refresh the page.");
   const unset = Object.fromEntries(c.clear.map((k) => [k, "" as const]));
   const doc = await (await marksCol()).findOneAndUpdate({ _id: invoiceId }, { $set: { ...c.set, by, at: new Date().toISOString() }, ...(c.clear.length ? { $unset: unset } : {}) }, { upsert: true, returnDocument: "after" });
-  const { _id: _i, by: _b, at: _a, notes: _n, ...marks } = doc ?? { _id: invoiceId };
-  void _i; void _b; void _a; void _n;
+  const { _id: _i, by: _b, at: _a, notes: _n, finance: _f, ...marks } = doc ?? { _id: invoiceId };
+  void _i; void _b; void _a; void _n; void _f;
   return marks;
 }
 
@@ -111,6 +117,24 @@ export async function addNote(invoiceId: string, raw: unknown, by: string): Prom
   const note: Note = { text, by, at: new Date().toISOString() };
   const doc = await (await marksCol()).findOneAndUpdate({ _id: invoiceId }, { $push: { notes: { $each: [note], $slice: -50 } } }, { upsert: true, returnDocument: "after" });
   return doc?.notes ?? [note];
+}
+
+/**
+ * The finance person typed for one invoice on Accounts (owner, 3 Dec: an invoice's PI can name someone else than the
+ * customer's usual one): kept on the invoice here, and saved to the customer in Zoho as Finance. All blank goes back to
+ * the PI's. Never written to the PI or the invoice in Zoho.
+ */
+export async function setInvoiceFinance(invoiceId: string, raw: unknown, by: string): Promise<{ finance: Finance | null; zohoError?: string }> {
+  const f = cleanFinance(raw);
+  if (f && "error" in f) throw new Error(f.error);
+  if (f && !f.name) throw new Error("Type the finance person's name");
+  const inv = await (await db()).collection<SalesRow>("salesDocs").findOne({ _id: `invoices:${invoiceId}` }, { projection: { "row.customer_id": 1 } });
+  if (!inv) throw new Error("That invoice isn't in our copy of Zoho. Refresh the page.");
+  if (!f) { await (await marksCol()).updateOne({ _id: invoiceId }, { $unset: { finance: "" } }); return { finance: null }; }
+  await (await marksCol()).updateOne({ _id: invoiceId }, { $set: { finance: f, by, at: new Date().toISOString() } }, { upsert: true });
+  const customerId = String(inv.row.customer_id ?? "");
+  const zohoError = customerId ? (await recordFinance(customerId, f, by)).zohoError : undefined;
+  return { finance: f, ...(zohoError ? { zohoError } : {}) };
 }
 
 /** The customer's finance people, newest first (the first is the default). */
@@ -139,6 +163,7 @@ export async function recordFinance(customerId: string, f: Finance, by: string):
       const { upsertContactPerson } = await import("./quotations");
       const parts = f.name.trim().split(/\s+/).filter(Boolean);
       contactPersonId = (await upsertContactPerson({ contactId: customerId, firstName: parts[0] ?? f.name, lastName: parts.slice(1).join(" "), email: f.email, phone: f.phone }, FINANCE_DESIGNATION)).id;
+      await (await zohoFinCol()).deleteOne({ _id: customerId }); // the dropdown reads Zoho again
     } catch (e) {
       zohoError = e instanceof Error ? e.message : String(e);
       console.error(`[accounts] finance contact for ${customerId}: ${zohoError}`);
@@ -182,4 +207,47 @@ export async function setFinance(customerId: string, raw: unknown, by: string): 
   } else zohoError = (await recordFinance(customerId, f, by)).zohoError;
   const list = (await financeFor(customerId)).map(({ name, phone, email }) => ({ name, phone, email }));
   return { finance: list[0] ?? null, earlier: list.slice(1), ...(zohoError ? { zohoError } : {}) };
+}
+
+/*
+ * The finance dropdown (owner, 3 Dec: on every PI screen and on Accounts, "fetch directly from the customer"): the
+ * customer's contact persons in Zoho with "finance" in Designation or Department. Kept 30 minutes in zohoFinance
+ * { _id: customer id, list, at } so a page with many customers doesn't call Zoho for each every time; a finance person
+ * saved here clears it, and `fresh` reads Zoho again.
+ */
+type ZohoFinDoc = { _id: string; list: Finance[]; at: string };
+const zohoFinCol = async () => (await db()).collection<ZohoFinDoc>("zohoFinance");
+const ZOHO_FIN_MS = 30 * 60_000;
+
+/** The customer's Finance contacts in Zoho; null when Zoho can't be read and nothing is kept. */
+async function zohoFinance(customerId: string, fresh: boolean): Promise<Finance[] | null> {
+  if (!/^\d+$/.test(customerId)) return null;
+  const col = await zohoFinCol();
+  const kept = await col.findOne({ _id: customerId });
+  if (!fresh && kept && Date.now() - Date.parse(kept.at) < ZOHO_FIN_MS) return kept.list;
+  try {
+    const { contactPeople } = await import("./quotations");
+    const list = (await contactPeople(customerId)).filter(isFinanceContact).map(({ name, phone, email }) => ({ name, phone, email }));
+    await col.replaceOne({ _id: customerId }, { list, at: new Date().toISOString() }, { upsert: true });
+    return list;
+  } catch (e) {
+    console.error(`[accounts] Finance contacts of ${customerId}: ${e instanceof Error ? e.message : e}`);
+    return kept?.list ?? null;
+  }
+}
+
+/** The finance dropdown for one customer: their Finance contacts in Zoho and the one picked at first. */
+export async function financeChoices(customerId: string, fresh = false): Promise<FinanceChoices> {
+  const [zoho, ours] = await Promise.all([zohoFinance(customerId, fresh), financeFor(customerId)]);
+  return financeChoicesFrom(zoho, ours.map(({ name, phone, email }) => ({ name, phone, email })));
+}
+
+/** The same for many customers (Accounts), a few Zoho reads at a time. */
+export async function financeChoicesMany(ids: string[], fresh = false): Promise<Record<string, FinanceChoices>> {
+  const out: Record<string, FinanceChoices> = {};
+  const queue = [...new Set(ids)];
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    for (let id = queue.shift(); id !== undefined; id = queue.shift()) out[id] = await financeChoices(id, fresh);
+  }));
+  return out;
 }

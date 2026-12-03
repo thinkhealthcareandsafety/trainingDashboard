@@ -22,6 +22,8 @@ export type AccInvoice = {
   submitted: boolean; emailed: boolean; epd?: string;
   /** Notes on chasing it (owner, 2 Dec), oldest first: what was said, who wrote it, when. */
   notes?: Note[];
+  /** Its finance person (owner, 3 Dec): typed on this invoice here ("here"), else its PI's 3 Finance fields ("pi"). */
+  finance?: Finance; financeFrom?: "here" | "pi";
 };
 export type AccCustomer = { id: string; name: string; billed: number; owed: number; latest: string; finance?: Finance; /** Finance people used before, newest first. */ earlier?: Finance[]; invoices: AccInvoice[] };
 
@@ -103,6 +105,32 @@ export function sameAsCurrent(list: FinanceUse[], f: Finance): boolean {
 }
 /** Zoho can only find a contact again by email or number: a name alone stays on our side (else every save adds another). */
 export const zohoCanKeep = (f: Finance) => Boolean(f.email.trim() || f.phone.trim());
+
+/** A PI's finance person from its 3 Finance fields (our copy of Zoho's list row); null when none is filled. */
+export function piFinanceOf(row: Record<string, unknown> | null | undefined): Finance | null {
+  const s = (k: string) => String(row?.[k] ?? "").trim();
+  const f = { name: s("cf_finance_person_s_name"), phone: s("cf_finance_person_s_number"), email: s("cf_finance_person_s_email").toLowerCase() };
+  return f.name || f.phone || f.email ? f : null;
+}
+
+/** A Zoho contact person who handles payments: "finance" in their Designation or Department (owner, 3 Dec). */
+export const isFinanceContact = (p: { designation?: string; department?: string }) => /financ/i.test(`${p.designation ?? ""} ${p.department ?? ""}`);
+
+/** The finance dropdown: the customer's Finance contacts in Zoho, and the one picked at first. */
+export type FinanceChoices = { choices: Finance[]; pick: Finance | null };
+
+/**
+ * The choices are the customer's Finance contacts in Zoho (owner, 3 Dec: "fetch directly from the customer"); when Zoho
+ * can't be read (`zoho` null), the ones we used before. Picked at first: the only one, else the one used last for this
+ * customer when it's among them, else none (they choose).
+ */
+export function financeChoicesFrom(zoho: Finance[] | null, ours: Finance[]): FinanceChoices {
+  const choices: Finance[] = [];
+  for (const f of zoho ?? ours) if ((f.name || f.email || f.phone) && !choices.some((c) => samePerson(c, f))) choices.push(f);
+  const last = ours[0];
+  const pick = choices.length === 1 ? choices[0] : (last && choices.find((c) => samePerson(c, last))) || null;
+  return { choices, pick };
+}
 
 /** What making a PI answers when no finance person is known: the box shows `known` and the customer's Zoho contacts. */
 export type NeedFinance = { needFinance: true; customer: string; known: Finance | null; contacts: { name: string; phone: string; email: string; designation: string }[]; error?: string };

@@ -76,20 +76,29 @@ const KEEP = ["estimate_id", "salesorder_id", "invoice_id", "estimate_number", "
   // The Invoice Converter (owner, 17 Nov): the invoice's Purchase Order Number, and whether it has attachments.
   "cf_purchase_order_number", "has_attachment",
   // …and its E-way Bill Number field (18 Nov).
-  "cf_e_way_bill_number"];
+  "cf_e_way_bill_number",
+  // A PI's finance person (owner, 3 Dec): Accounts shows it on the PI's invoices.
+  "cf_finance_person_s_name", "cf_finance_person_s_number", "cf_finance_person_s_email"];
+/** Bumped when KEEP grows: the next full check writes every row again, so older documents get the new fields too. */
+const KEEP_VERSION = 2;
 /** Lines that come along with a sale rather than being one (travel on a training invoice, freight on an AED). */
 const INCIDENTAL = /travel|conveyance|accommodation|lodging|boarding|freight|shipping|courier|packing|forwarding|transport/i;
 
 type SalesRow = { _id: string; kind: Kind; id: string; lmt: string; date: string; row: ZDoc };
 type SalesPays = { _id: string; lmt: string; rows: ZDoc[] };
-type SalesState = { _id: string; version: number; cursors: Partial<Record<Kind, string>>; fullAt?: number; syncedAt?: string };
+type SalesState = { _id: string; version: number; cursors: Partial<Record<Kind, string>>; fullAt?: number; syncedAt?: string; keepVersion?: number };
 type Detail = { _id: string; lmt: string; doc: ZDoc };
 type TrainingDoc = { _id: string; kind: Kind; id: string; training: boolean; doc: ZDoc };
 
 const col = async <T extends { _id: string }>(name: string) => (await db()).collection<T>(name);
 const kv = async () => (await db()).collection<{ _id: string } & Record<string, unknown>>("kv");
 const since = () => ymd(syncWindowStart(new Date()));
-const keep = (r: ZDoc): ZDoc => Object.fromEntries(KEEP.filter((k) => r[k] !== undefined && r[k] !== null && r[k] !== "").map((k) => [k, r[k]]));
+// A whole document (read one by one, e.g. a PI saved from the dashboard) has its custom fields in custom_fields, not cf_ keys.
+const withCf = (r: ZDoc): ZDoc => {
+  const cf = Array.isArray(r.custom_fields) ? (r.custom_fields as ZDoc[]) : [];
+  return cf.length ? { ...Object.fromEntries(cf.filter((f) => f.api_name).map((f) => [String(f.api_name), f.value])), ...r } : r;
+};
+const keep = (doc: ZDoc): ZDoc => { const r = withCf(doc); return Object.fromEntries(KEEP.filter((k) => r[k] !== undefined && r[k] !== null && r[k] !== "").map((k) => [k, r[k]])); };
 const paidSome = (r: ZDoc) => (Number(r.total) || 0) - (Number(r.balance) || 0) > 0.5 || ["paid", "partially_paid"].includes(String(r.status));
 
 async function loadState(): Promise<SalesState> {
@@ -129,14 +138,15 @@ export async function syncSales(full: boolean, changes?: SharedChanges): Promise
   const state = await loadState();
   const docs = await col<SalesRow>("salesDocs");
   const from = since();
-  const doFull = full || !state.fullAt || KINDS.some((k) => !state.cursors[k]);
+  const rekeep = state.keepVersion !== KEEP_VERSION;
+  const doFull = full || rekeep || !state.fullAt || KINDS.some((k) => !state.cursors[k]);
   let changed = 0;
   for (const kind of KINDS) {
     const rows = doFull ? await listAll(kind, from) : changes ? await changes(kind, state.cursors[kind]) : await listChangedSince(kind, from, state.cursors[kind]);
     if (!rows.length && !doFull) continue;
     const have = new Map((await docs.find({ kind }, { projection: { lmt: 1 } }).toArray()).map((d) => [d._id, d.lmt]));
     const live = rows.filter((r) => String(r.status) !== "void");
-    const fresh = live.filter((r) => have.get(`${kind}:${docIdOf(kind, r)}`) !== lmtOf(r));
+    const fresh = rekeep ? live : live.filter((r) => have.get(`${kind}:${docIdOf(kind, r)}`) !== lmtOf(r));
     if (fresh.length) {
       await docs.bulkWrite(fresh.map((r) => {
         const id = docIdOf(kind, r);
@@ -152,6 +162,7 @@ export async function syncSales(full: boolean, changes?: SharedChanges): Promise
     if (newest) state.cursors[kind] = newest;
   }
   if (doFull) state.fullAt = Date.now();
+  state.keepVersion = KEEP_VERSION;
 
   // Payments of the invoices that received money and changed since their payments were read (training-only ones aside).
   const pays = await col<SalesPays>("salesPayments");

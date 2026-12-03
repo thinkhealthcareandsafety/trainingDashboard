@@ -7,8 +7,7 @@ import { type Proposal, fmtProposalDate } from "@/lib/portalRules";
 import { Modal, Skeleton, btn, inputCls, selectCls } from "./ui";
 import { QuoteStory } from "./QuoteStory";
 import { PerformaEditor } from "./PerformaEditor";
-import { isNeedFinance, useFinanceAsk } from "./FinancePicker";
-import type { Finance } from "@/lib/accountsRules";
+import { isNeedFinance, useFinancePick } from "./FinancePicker";
 import type { TrainingSort, TrainingSortKey } from "@/lib/uiPrefs";
 import type { HistoryLine, SentEmail } from "@/lib/quoteStory";
 import { useLive } from "@/lib/live";
@@ -205,23 +204,28 @@ function Detail({ x, onChanged }: { x: Quote; onChanged: () => void }) {
 function piAction(x: Quote, onChanged: () => void): Record<string, React.ReactNode> | undefined {
   const p = x.portal;
   if (!p?.proposal || p.rejected || p.confirmed) return undefined; // once made, the box shows the Performa itself (piHint)
-  return { pi: <ConvertToPi id={x.id} p={p.proposal} onChanged={onChanged} /> };
+  return { pi: <ConvertToPi id={x.id} customerId={x.customerId} customer={x.customer} p={p.proposal} onChanged={onChanged} /> };
 }
 
-function ConvertToPi({ id, p, onChanged }: { id: string; p: Proposal; onChanged: () => void }) {
+function ConvertToPi({ id, customerId, customer, p, onChanged }: { id: string; customerId: string; customer: string; p: Proposal; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
-  const finance = useFinanceAsk();
+  const finance = useFinancePick();
   const convert = async () => {
-    if (!window.confirm(`Convert to PI? The quotation becomes a Draft Performa in Zoho (training at ${p.headcount} people, Training Date ${fmtProposalDate(p.dates[0])}), and the coordinator can't change the date any more. You check it, then Mark confirmed.`)) return;
     setMsg("");
-    // The customer's finance person goes on the PI by itself; only when there's none, the box asks (owner, 2 Dec).
-    for (let picked: Finance | undefined; ;) {
+    // One box: what happens, and the Finance person dropdown (owner, 3 Dec) — it replaces the old "Convert to PI?" question.
+    let error: string | undefined;
+    for (;;) {
+      const picked = await finance.pick({
+        customerId, customer, title: `Make the PI for ${customer}`, button: "Convert to PI", error,
+        intro: <p>The quotation becomes a Draft Performa in Zoho (training at {p.headcount} people, Training Date {fmtProposalDate(p.dates[0])}), and the coordinator can&apos;t change the date any more. You check it, then Mark confirmed.</p>,
+      });
+      if (!picked) return;
       setBusy(true);
-      const r = await fetch("/api/training-management", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "accept", id, ...(picked ? { finance: picked } : {}) }) }).catch(() => null);
+      const r = await fetch("/api/training-management", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "accept", id, finance: picked }) }).catch(() => null);
       const j = r ? ((await r.json().catch(() => ({}))) as { ok?: boolean; error?: string }) : { error: "Couldn't reach the server" };
       setBusy(false);
-      if (isNeedFinance(j)) { const f = await finance.ask(j); if (!f) return; picked = f; continue; }
+      if (isNeedFinance(j)) { error = j.error ?? "Pick their finance person"; continue; }
       if (!j.ok) return setMsg(j.error ?? "Couldn't convert it");
       return onChanged();
     }

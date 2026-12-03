@@ -6,7 +6,7 @@ import { PO_STEPS, orderShipState, orderStage, stepOf, stockNote, waitTone, wait
 import { zohoUrl } from "@/lib/zohoLinks";
 import { API, Busy, CustomerRow, Lines, QuoteAndPi, type Shared, ShipTo, field, mainBtn, post, when } from "./parts";
 import { SureshipTimeline } from "./SureshipTimeline";
-import { isNeedFinance, useFinanceAsk } from "../FinancePicker";
+import { isNeedFinance, useFinancePick } from "../FinancePicker";
 
 /*
  * One order (owner, 30 Nov: "see all POs, their progress and not too many details"). Top to bottom: who and which PO,
@@ -56,13 +56,20 @@ export function OrderPane({ po, canMake, needItems, items, onChange, sureshipUrl
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState("");
   const [menu, setMenu] = useState(false);
-  const finance = useFinanceAsk();
-  const act = async (what: string, body: Record<string, unknown>): Promise<Record<string, unknown> | null> => {
+  const finance = useFinancePick();
+  const act = async (what: string, body: Record<string, unknown>, error?: string): Promise<Record<string, unknown> | null> => {
+    // Make the PI: one box with what happens and the Finance person dropdown first (owner, 3 Dec).
+    if (body.action === "makePi" && !body.finance) {
+      const f = await finance.pick({
+        customerId: po.customerId, customer: po.customerName ?? "the customer", title: `Make the PI for ${po.customerName ?? "the customer"}`, button: "Make the PI", error,
+        intro: <p>From {po.quote?.number ?? "the quotation"}{po.poNumber ? `, with PO ${po.poNumber}` : ""}{po.hasPdf ? " and the PO's PDF attached" : ""}.</p>,
+      });
+      return f ? act(what, { ...body, finance: f }) : null;
+    }
     setBusy(what); setErr("");
     const j = await post({ id: po._id, ...body });
     setBusy("");
-    // Making a PI with no finance person known for the customer: ask, then make it with what was picked (owner, 2 Dec).
-    if (isNeedFinance(j)) { const f = await finance.ask(j); return f ? act(what, { ...body, finance: f }) : null; }
+    if (isNeedFinance(j)) return act(what, { ...body, finance: undefined }, j.error ?? "Pick their finance person");
     if (j.error) { setErr(String(j.error)); return null; }
     await onChange();
     return j;

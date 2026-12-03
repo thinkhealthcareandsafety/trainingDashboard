@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { type AccInvoice, cleanFinance, cleanMarks, cleanNote, financeList, groupByCustomer, isOverdue, piFinance, sameAsCurrent, samePerson, sortCustomers, useFinance, zohoCanKeep } from "@/lib/accountsRules";
+import { type AccInvoice, cleanFinance, cleanMarks, cleanNote, financeChoicesFrom, financeList, isFinanceContact, piFinanceOf, groupByCustomer, isOverdue, piFinance, sameAsCurrent, samePerson, sortCustomers, useFinance, zohoCanKeep } from "@/lib/accountsRules";
 
 // Made-up data only (the repo is public).
 const inv = (customerId: string, number: string, date: string, total: number, balance: number): AccInvoice & { customerId: string; customerName: string } => ({
@@ -87,4 +87,29 @@ test("Zoho is only called for a new or changed finance person, and never for a n
   assert.ok(!sameAsCurrent([], { name: "A", phone: "", email: "" }));
   assert.ok(zohoCanKeep({ name: "A", phone: "9000000000", email: "" }) && zohoCanKeep({ name: "A", phone: "", email: "a@example.com" }));
   assert.ok(!zohoCanKeep({ name: "Name Only", phone: " ", email: "" }));
+});
+
+test("finance contact: 'finance' in Designation or Department", () => {
+  assert.ok(isFinanceContact({ designation: "Finance" }));
+  assert.ok(isFinanceContact({ designation: "Manager - Financial Accounts" }));
+  assert.ok(isFinanceContact({ designation: "HR Manager", department: "Finance" }));
+  assert.ok(!isFinanceContact({ designation: "Training Coordinator", department: "HR" }));
+  assert.ok(!isFinanceContact({}));
+});
+
+test("finance dropdown: Zoho's Finance contacts; the only one picked, else the one used last, else none", () => {
+  const a = { name: "Asha Test", phone: "90000 00001", email: "asha@example.test" };
+  const b = { name: "Bina Test", phone: "90000 00002", email: "bina@example.test" };
+  assert.deepEqual(financeChoicesFrom([a], []), { choices: [a], pick: a });
+  assert.deepEqual(financeChoicesFrom([a, b], []), { choices: [a, b], pick: null });
+  assert.deepEqual(financeChoicesFrom([a, b], [{ ...b, name: "B. Test" }]).pick, b);
+  assert.deepEqual(financeChoicesFrom([], [a]), { choices: [], pick: null }, "Zoho has none: nobody, not ours");
+  assert.deepEqual(financeChoicesFrom(null, [b, a]), { choices: [b, a], pick: b }, "Zoho unreadable: ours");
+  assert.deepEqual(financeChoicesFrom([a, { ...a, name: "Asha T" }], []).choices, [a], "same person twice shows once");
+});
+
+test("a PI's finance person from its 3 Finance fields", () => {
+  assert.deepEqual(piFinanceOf({ cf_finance_person_s_name: " Asha Test ", cf_finance_person_s_number: "90000 00001", cf_finance_person_s_email: "Asha@Example.test" }), { name: "Asha Test", phone: "90000 00001", email: "asha@example.test" });
+  assert.equal(piFinanceOf({ salesorder_number: "Performa-25-0001" }), null);
+  assert.equal(piFinanceOf(null), null);
 });

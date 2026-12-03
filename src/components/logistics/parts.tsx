@@ -503,7 +503,7 @@ export function QuoteAndPi({ po, canMake, act, busy }: { po: PoView; canMake: bo
         </div>
         {canMake && (
           <div className="flex flex-wrap items-center gap-2 pl-0 sm:pl-[94px]">
-            <button type="button" onClick={() => { if (confirm(`Make the PI from ${po.quote!.number}${po.poNumber ? `, with PO ${po.poNumber}` : ""} and the PO's PDF attached?`)) void act("pi", { action: "makePi" }); }} disabled={!!busy} className={mainBtn}>{busy === "pi" ? <Busy text="Making the PI…" /> : po.quote.made ? "Customer accepted · make the PI" : "Make the PI"}</button>
+            <button type="button" onClick={() => void act("pi", { action: "makePi" })} disabled={!!busy} className={mainBtn}>{busy === "pi" ? <Busy text="Making the PI…" /> : po.quote.made ? "Customer accepted · make the PI" : "Make the PI"}</button>
             <span className="text-[12.5px] text-muted">{po.lines.some((l) => { const s = stockState(l.qty, l.onHand, l.service).state; return s === "none" || s === "short"; }) ? "Some items aren't in stock: you can still make the PI." : ""}</span>
           </div>
         )}

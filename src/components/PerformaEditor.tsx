@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { PI_FIELDS, PI_NEED_LABEL, type PiDraft, type PiFieldKey, type PiNeed, piMissing, piStatusLabel, pickedForZohoTrainer, trainerFromZoho, zohoTrainerFor } from "@/lib/performaRules";
+import { PI_FIELDS, PI_NEED_LABEL, type PiDraft, type PiFieldKey, type PiNeed, financeFields, financeOfFields, piMissing, piStatusLabel, pickedForZohoTrainer, trainerFromZoho, zohoTrainerFor } from "@/lib/performaRules";
 import { zohoUrl } from "@/lib/zohoLinks";
 import { fmtDate } from "@/lib/dates";
 import { btn, inputCls, selectCls } from "./ui";
 import { useLive } from "@/lib/live";
+import { FinanceSelect } from "./FinancePicker";
 import { TRAINERS } from "@/lib/pipeline";
 
 /*
@@ -48,6 +49,8 @@ export function PerformaEditor({ id, onChanged }: { id: string; onChanged?: () =
   // first of ours becomes Zoho's Trainer Name (owner, 16 Nov). Starts from Zoho's Trainer Name, and the two follow each other (owner, 14 Nov).
   const [trainers, setTrainers] = useState<string[] | null>(null);
   const [other, setOther] = useState("");
+  // The Finance person dropdown starts again from the PI after a load, a save or Undo.
+  const [finKey, setFinKey] = useState(0);
   // The field Mark confirmed pointed at (ringed until it's filled), and which still-empty ones are off-screen.
   const [pointed, setPointed] = useState<PiNeed | null>(null);
   const [away, setAway] = useState<{ above: PiNeed[]; below: PiNeed[] }>({ above: [], below: [] });
@@ -59,7 +62,7 @@ export function PerformaEditor({ id, onChanged }: { id: string; onChanged?: () =
     setData(j);
     if (j.gone) onChanged?.(); // deleted in Zoho: the row goes back to Accepted
     if (j.draft) {
-      setDraft(j.draft); setEmail(j.email);
+      setDraft(j.draft); setEmail(j.email); setFinKey((n) => n + 1);
       const named = trainerFromZoho(j.draft.fields.trainer ?? "", TRAINERS);
       setTrainers((had) => had ?? (named ? [named] : []));
     }
@@ -133,7 +136,7 @@ export function PerformaEditor({ id, onChanged }: { id: string; onChanged?: () =
     if (j.gone) onChanged?.();
     setBusy("");
     if (!j.draft) return setMsg(j.error ?? "Couldn't save to Zoho");
-    setData({ ...data, draft: j.draft }); setDraft(j.draft);
+    setData({ ...data, draft: j.draft }); setDraft(j.draft); setFinKey((n) => n + 1);
     setMsg("Saved to the Zoho draft.");
   };
   // Mark confirmed (owner, 13 Nov): unsaved edits go with it; Zoho marks it Confirmed, the portal stamps Confirmed and the
@@ -222,8 +225,22 @@ export function PerformaEditor({ id, onChanged }: { id: string; onChanged?: () =
           const def = PI_FIELDS[k];
           const v = draft.fields[k] ?? "";
           if (k === "trainer") return trainerRow(v);
-          const po = k === "poDate", fin = k === "financeName";
-          const need: PiNeed | null = po ? "poDate" : fin ? "finance" : null;
+          // The 3 Finance fields as one Finance person dropdown: the customer's Finance contacts in Zoho, or + Add new (owner, 3 Dec).
+          if (k === "financePhone" || k === "financeEmail") return null;
+          if (k === "financeName") {
+            const now = financeOfFields(draft.fields);
+            return (
+              <div key={k} data-need="finance" className={`block ${ring("finance")}`}>
+                <span className={label}>Finance person *{isNeeded("finance") && <Need />}</span>
+                <div className="mt-1">
+                  <FinanceSelect key={finKey} customerId={draft.customerId} value={now.name || now.phone || now.email ? now : null} disabled={!editable}
+                    onChange={(f) => setDraft((d) => d && { ...d, fields: { ...d.fields, ...financeFields(f) } })} />
+                </div>
+              </div>
+            );
+          }
+          const po = k === "poDate";
+          const need: PiNeed | null = po ? "poDate" : null;
           return (
             <label key={k} data-need={need ?? undefined} className={`block ${need ? ring(need) : ""}`}>
               <span className={label}>{def.label}{"required" in def && def.required ? " *" : ""}{need && isNeeded(need) && <Need />}</span>
@@ -269,7 +286,7 @@ export function PerformaEditor({ id, onChanged }: { id: string; onChanged?: () =
       {editable && (
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className={btn.primary} disabled={!dirty || busy === "save"} onClick={save}>{busy === "save" ? "Saving to Zoho…" : "Save to Zoho"}</button>
-          {dirty && <button type="button" className={btn.ghost} onClick={() => { setDraft(data.draft); const z = trainerFromZoho(data.draft.fields.trainer ?? "", TRAINERS); setTrainers(z ? [z] : []); setMsg(""); }}>Undo changes</button>}
+          {dirty && <button type="button" className={btn.ghost} onClick={() => { setDraft(data.draft); setFinKey((n) => n + 1); const z = trainerFromZoho(data.draft.fields.trainer ?? "", TRAINERS); setTrainers(z ? [z] : []); setMsg(""); }}>Undo changes</button>}
         </div>
       )}
 
