@@ -9,8 +9,42 @@ import { db } from "./db";
  * one tiny document; this server instance keeps the last copy and reads it again only when the fingerprint moved.
  */
 
-type Entry = { fp: string; docs: unknown[] };
+type Entry = { fp: string; docs: unknown[]; parts?: { fp: Map<number, string>; byId: Map<string, { b: number; doc: unknown }> } };
 const cache = new Map<string, Entry>();
+
+/*
+ * Parts (4 Dec, slowed again): a change anywhere made every server download the whole collection — 3.2 MB of card events
+ * after each card save. Mongo splits it into BUCKETS by a hash of `_id` and sends each part's fingerprint (~6 KB);
+ * only the parts that moved are downloaded (~25 KB for one card save).
+ */
+const BUCKETS = 128;
+const bucketOf = { $abs: { $mod: [{ $toHashedIndexKey: "$_id" }, BUCKETS] } };
+
+async function readParts(name: string, hit: Entry | undefined): Promise<NonNullable<Entry["parts"]>> {
+  const col = (await db()).collection<{ _id: unknown }>(name);
+  const rows = await col.aggregate<{ _id: unknown; n: number; size: number; h: unknown }>([
+    { $group: { _id: bucketOf, n: { $sum: 1 }, size: { $sum: { $bsonSize: "$$ROOT" } }, hs: { $push: { $toHashedIndexKey: "$$ROOT" } } } },
+    { $project: { n: 1, size: 1, h: { $reduce: { input: "$hs", initialValue: { $toLong: 0 }, in: { $bitXor: ["$$value", "$$this"] } } } } },
+  ]).toArray();
+  const fp = new Map(rows.map((r) => [Number(r._id), `${r.n}.${r.size}.${String(r.h)}`]));
+  const had = hit?.parts ?? { fp: new Map<number, string>(), byId: new Map<string, { b: number; doc: unknown }>() }; // first read: every part
+  const moved = [...new Set([...fp.keys(), ...had.fp.keys()])].filter((b) => fp.get(b) !== had.fp.get(b));
+  const fresh = moved.length ? await col.aggregate<{ _id: unknown; __b: number }>([{ $match: { $expr: { $in: [bucketOf, moved] } } }, { $addFields: { __b: bucketOf } }]).toArray() : [];
+  const freshById = new Map(fresh.map(({ __b, ...d }) => [String(d._id), { b: Number(__b), doc: d }]));
+  const movedSet = new Set(moved);
+  // Same order as before: a changed document stays in place, gone ones drop out, new ones go at the end.
+  const byId = new Map<string, { b: number; doc: unknown }>();
+  for (const [id, e] of had.byId) {
+    if (!movedSet.has(e.b)) byId.set(id, e);
+    else if (freshById.has(id)) { byId.set(id, freshById.get(id)!); freshById.delete(id); }
+  }
+  for (const [id, e] of freshById) byId.set(id, e);
+  const n = rows.reduce((a, r) => a + r.n, 0);
+  if (n !== byId.size) throw new Error(`parts don't add up (${byId.size} of ${n})`); // changed between the two reads: the caller reads everything
+  return { fp, byId };
+}
+
+const withoutId = (d: unknown) => { const { _id, ...rest } = d as { _id?: unknown }; void _id; return rest; };
 
 /** The collection's fingerprint, worked out by Mongo (a few bytes over the wire, ~20 ms). */
 export async function fingerprint(name: string): Promise<string> {
@@ -30,6 +64,17 @@ export async function readAll<T = Record<string, unknown>>(name: string): Promis
   const fp = await fingerprint(name).catch(() => "");
   const hit = cache.get(name);
   if (fp && hit?.fp === fp) return { docs: hit.docs as T[], fp };
+  // Only the parts that moved; "0" = Mongo sent no fingerprint (an empty collection, or a test database): read it all.
+  if (fp && fp !== "0") {
+    try {
+      const parts = await readParts(name, hit);
+      const docs = [...parts.byId.values()].map((e) => withoutId(e.doc));
+      cache.set(name, { fp, docs, parts });
+      return { docs: docs as T[], fp };
+    } catch (e) {
+      console.warn(`[cachedRead] ${name}: reading it whole (${e instanceof Error ? e.message : e})`);
+    }
+  }
   const docs = await (await db()).collection(name).find({}, { projection: { _id: 0 } }).toArray();
   if (fp) cache.set(name, { fp, docs });
   return { docs: docs as T[], fp };

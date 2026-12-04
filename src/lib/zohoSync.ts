@@ -412,7 +412,8 @@ async function syncPayments(sets: ItemSets, out: string[]): Promise<number> {
   const pays = await col<StoredPayments>("zohoPayments");
   const paid = await docs.find(
     { kind: "invoices", training: true, $or: [{ status: { $in: ["paid", "partially_paid"] } }, { "doc.payment_made": { $gt: 0 } }] },
-    { projection: { id: 1, doc: 1 } },
+    // Only what's compared and logged (4 Dec: the whole documents were 1 MB each quick sync on the slowed free database).
+    { projection: { id: 1, "doc.last_modified_time": 1, "doc.invoice_number": 1 } },
   ).toArray();
   const have = new Map((await pays.find({}, { projection: { rows: 0 } }).toArray()).map((p) => [p._id, p.lmt]));
   const stale = paid.filter((d) => have.get(d.id) !== String(d.doc.last_modified_time ?? ""));
@@ -449,7 +450,8 @@ export async function runSync({ force = false, full = false, ...who }: { force?:
     // Full check at the 9 am / 2 pm slots (or whenever one was missed, or on an empty database), and on "Sync now".
     const fullDue = full || !state.reconcileAt || state.reconcileAt < lastSlot(FULL_HOURS, now) || KINDS.some((k) => !state.cursors[k]);
     log.mode = fullDue ? "full" : "quick";
-    let items = ((await store.findOne({ _id: "zoho_items" }))?.items as ZItem[] | undefined) ?? undefined;
+    // With the hash check (kvDoc): 250 KB only when it changed. Copied, as kvDoc hands out its shared copy.
+    let items = (((await kvDoc<{ items?: ZItem[] }>("zoho_items"))?.items as ZItem[] | undefined) ?? undefined)?.slice();
     // Also once an hour (~6 calls): an item's identifier changed in Zoho (owner, 3 Nov: "Fire Blankets") shows without
     // waiting for 2 pm. Only a real change counts as one — else every open tab would re-download the board hourly.
     const itemsStale = now - (state.itemsAt ?? 0) > ITEMS_EVERY_MS;
