@@ -1,5 +1,32 @@
 # Handoff — ThinkHealth Training Dashboard
 
+## Next session starts here: Sat 5 Dec 2026 (written end of 4 Dec, session 47)
+
+_Rules unchanged: push only on "push"; short plain replies; no secrets printed; no test data in cardEvents; repo PUBLIC
+(made-up data only in code/tests); Ctrl+Shift+R after a push; patch with Edit / split-join; read-only scripts from the
+scratchpad with .env.local; keep-warm stays Mongo-only; any salesDocs write bumps "local"._
+
+**Everything is pushed** (last code commit `09790be`; 523 tests, tsc, build pass). Done on 4 Dec: keep-warm after each
+deploy; saved finished answers in `packs` (Sales board, Accounts ids, Trainings, Logistics list); Vercel CPU savers
+(Trainings memo, DSC poll 1 read, idle tabs back off, Quotations list kept sorted); live tests 8–11 (From the PO ✓, Zia
+"5% more" → bug fixed `7d573a0`, PO number on an older PI ✓, PI 1267 shows ✓); Invoice page "Latest" lists PIs too.
+
+**Do first, in this order:**
+1. **Vercel CPU, the check that decides what's next.** Read Observability (12 h) per route for Fri 4 Dec working hours
+   vs the baseline table in session 47b below (trainings 228 ms/call, quotations 200, store 77, changes 13, converter
+   18, zoho/sync 118). Also Usage → daily Fluid Active CPU bar for 4 Dec (and 5 Dec so far). Target ≤ 6.5 min per working
+   day (≤ 180 min/month of the free 240). URLs in memory `reference_live_site.md` / session 47b. Read-only.
+2. Then, only if still over: `/api/store` (skip the 2.4 MB stringify when the browser's version is current) and the
+   zoho/sync status calls. If under: stop CPU work.
+3. **Byte meter:** from 5 Dec read a full day, then remove it (`attachMeter`, `flushMeter`, `meterKey`,
+   `monitorCommands` in db.ts) — session 46 point 5.
+
+**Waiting on the owner** (ask only if relevant): pendrive wipe step; whether Zia's changed prices should also update the
+Zoho quote + PDF (the page still warns the PDF has old prices); Vercel 2FA; Total Supply Gmail + one test send; Accounts
+finance person live check together; certificate filter + wording; make the GitHub repo private.
+**Not tried yet:** saving a PO number on a PI whose invoice is already approved (setPoForPi rewrites the invoices too).
+**Ideas left (owner's list):** 12 Sign with DSC on a PI-only row; 14 card scanner rules as photos come in.
+
 ## Latest: session 47, Fri 4 Dec 2026 — read this block first
 
 _Same rules as below._ **Pushed:** `173c343` keep-warm + metaLite, `dc4330d` deploy trigger fix. 502 tests pass.
