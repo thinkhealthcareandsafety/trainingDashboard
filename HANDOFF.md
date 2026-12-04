@@ -22,6 +22,16 @@ Analytics item tables (7 s, 676 KB) in parallel ≈ the 9.1 s seen at 10:03, so 
 warm-up never reached (no sync ran in between). The real lever is getting the warm calls to the servers people use
 (try `work.thinkhealth.in` as SITE, or a ping from India, e.g. the office mini PC). Scheduled runs hadn't started by 10:02.
 
+**After `f9aa9d0` (SITE = work.thinkhealth.in), 10:20 UTC, first opens right after the deploy's warm-up:** Invoice
+Converter 1.1 s (was 8.2), Logistics 2.3 s (was 25.7), board 0.5, Accounts 0.6, Quotations 0.3. So the address mattered.
+**Sales still 8.4 s** on a first open (twice, a minute apart; 0.1 s straight after), although no version moved
+(sales 651 / zoho 661 / local 114, za 2 Dec, all unchanged 10:13–10:23). So Sales requests reach servers without the
+Sales copy. Unexplained: Sales, Accounts and Quotations all have no `maxDuration` (the same default group as ~55 routes),
+yet only Sales is slow. Next: time Sales a few times in a row and in parallel; if it stays cold, make a fresh server's
+Sales cheaper (its cost: salesDocs pack 4.5 s + Analytics item tables 7 s / 676 KB). Scheduled runs: none by 10:20 (the
+workflow went live at 09:48). Don't poll the GitHub API anonymously: 60 calls an hour, used up at 10:20 (use the
+signed-in browser).
+
 1. **Keep-warm** (`src/lib/warm.ts`, `.github/workflows/keep-warm.yml`): GitHub calls 7 heavy routes (store, sales,
    invoice-converter, logistics-po, quotations, zoho/meta, accounts) with `?warm=1` + `Bearer CRON_SECRET` every 5 min,
    8:30 am–8:25 pm IST Mon–Sat, and on each successful Production `deployment_status`. Each route's GET starts with
