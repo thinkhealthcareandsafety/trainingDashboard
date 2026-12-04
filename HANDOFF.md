@@ -82,6 +82,10 @@ warm-up also saves it. Checked live: warm log `trainings: loaded 342 ms`; Traini
 "dashboard testing"): pattern reading got the date, a buyer GST, Covid test Kit 1 × 295, total 309.76, "30 days"; quote
 picked, Make PI → Performa-25-1286 with the PO attached, then hidden; that PI is deleted in Zoho now, so its terms /
 price couldn't be re-checked. The last real POs (30 Nov, before the reading existed) read: GST 3/4, total 4/4, terms 4/4.
+**Invoice page "Latest" now has PIs (4 Dec, not pushed yet):** the toggle "Latest invoices" → "Latest"; the list is
+`latestBlocks(shown)` (invoiceConverterRules.ts): each customer's `blocksWithPis` blocks (PI + its invoices, linked
+invoices, lone invoice) in one list, newest date first, with the customer name; paging (40) counts blocks. Same search /
+"POs found" filter as before. 523 tests, tsc, build pass. Check live after push.
 **PI 1267 on the Invoice page (4 Dec, read-only):** searching "1267" shows J P Morgan Services India Private Limited →
 Performa-25-1267 (24 Nov, draft, no invoice yet, ₹2,43,009, PO P206207 ✓). The 28 Nov miss was an old page. Closed.
 **PO number on an existing PI (4 Dec, owner OK'd a no-change write):** `POST {action:"piPo"}` on Performa-25-1281

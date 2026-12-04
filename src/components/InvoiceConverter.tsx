@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { PO_AUTO_SCAN } from "@/lib/poAuto";
 import { createPortal } from "react-dom";
 import type { ConvCustomer, ConvInvoice, ConvPi } from "@/lib/invoiceConverterRules";
-import { EWAY_OVER, PART_LABEL, blocksOf, blocksWithPis, type MergePart } from "@/lib/invoiceConverterRules";
+import { EWAY_OVER, PART_LABEL, blocksWithPis, latestBlocks, type MergePart } from "@/lib/invoiceConverterRules";
 import type { PoLog, PoRun } from "@/lib/poLog";
 import { PoScanLog, type ScanNow } from "./PoScanLog";
 import { Skeleton, toneOf } from "./ui";
@@ -196,10 +196,8 @@ export function InvoiceConverter() {
   const pickView = (v: "latest" | "customers") => { setView(v); localStorage.setItem("invoiceConverterView", v); };
   const [more, setMore] = useState(1);
   const PAGE = 40;
-  const latest = useMemo(() => shown
-    .flatMap((c) => c.invoices.map((i) => ({ i, customer: c.name })))
-    .sort((a, b) => b.i.date.localeCompare(a.i.date) || b.i.number.localeCompare(a.i.number)), [shown]);
-  const names = useMemo(() => new Map(latest.map((x) => [x.i.id, x.customer])), [latest]);
+  // PIs too (owner's list, 4 Dec): a PI with its invoices, as "By customer" shows it, where its newest date falls.
+  const latest = useMemo(() => latestBlocks(shown), [shown]);
   const latestPage = latest.slice(0, PAGE * more);
 
   return (
@@ -214,7 +212,7 @@ export function InvoiceConverter() {
         {log !== "" && <PoScanLog now={scan} run={run} small={log === "small"} onSmall={smallLog} onClose={() => setLog("")} />}
         {data && data.pending > 0 && <span className="inline-flex items-center gap-1.5 text-[13px] text-muted"><Spinner />Reading e-way bills and attachments from Zoho · {data.pending} left</span>}
         <div className="ml-auto inline-flex shrink-0 rounded-full bg-surface p-1 shadow-card" role="group" aria-label="Show">
-          {([["customers", "By customer"], ["latest", "Latest invoices"]] as const).map(([v, t]) => (
+          {([["customers", "By customer"], ["latest", "Latest"]] as const).map(([v, t]) => (
             <button key={v} type="button" aria-pressed={view === v} onClick={() => pickView(v)} className={`h-9 rounded-full px-4 text-[13px] font-semibold ${view === v ? "bg-brand-soft text-brand" : "text-muted hover:text-ink"}`}>{t}</button>
           ))}
         </div>
@@ -229,10 +227,12 @@ export function InvoiceConverter() {
             <span>Invoice</span><span>Value</span><span>Purchase order</span><span title={`Needed over ${inr(EWAY_OVER)}`}>E-way bill</span><span>Other attachments</span><span>Merged PDF</span>
           </div>
           <ul className="divide-y divide-line/70">
-            {/* Invoices of one PI stay linked, where the newest of them falls. */}
-            {blocksOf(latestPage.map((x) => x.i)).map((b) => b.pi ? (
-              <Linked key={b.pi} pi={b.pi} invoices={b.invoices} sign={data.sign} onPatch={patch} customer={names.get(b.invoices[0].id)} />
-            ) : <Row key={b.invoices[0].id} i={b.invoices[0]} sign={data.sign} onPatch={patch} customer={names.get(b.invoices[0].id)} />)}
+            {/* A PI with its invoices, invoices of one PI linked, or one invoice; newest first. */}
+            {latestPage.map((b) => b.piDoc ? (
+              <PiBlock key={b.piDoc.id} pi={b.piDoc} invoices={b.invoices} sign={data.sign} onPatch={patch} onPiPatch={patchPi} customer={b.customer} />
+            ) : b.pi ? (
+              <Linked key={b.pi} pi={b.pi} invoices={b.invoices} sign={data.sign} onPatch={patch} customer={b.customer} />
+            ) : <Row key={b.invoices[0].id} i={b.invoices[0]} sign={data.sign} onPatch={patch} customer={b.customer} />)}
           </ul>
           {latest.length > latestPage.length && (
             <button type="button" onClick={() => setMore((m) => m + 1)} className="block w-full border-t border-line py-3.5 text-center text-[13.5px] font-semibold text-brand hover:bg-surface-2/50">

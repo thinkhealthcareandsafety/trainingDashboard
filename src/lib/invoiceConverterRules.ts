@@ -116,6 +116,20 @@ export function blocksWithPis(invoices: ConvInvoice[], pis: ConvPi[]): ConvBlock
   const newest = (b: ConvBlock) => [b.piDoc?.date ?? "", ...b.invoices.map((i) => i.date)].sort().at(-1) ?? "";
   return out.sort((a, b) => newest(b).localeCompare(newest(a)) || (b.piDoc?.number ?? b.invoices[0]?.number ?? "").localeCompare(a.piDoc?.number ?? a.invoices[0]?.number ?? ""));
 }
+/**
+ * "Latest invoices" with the PIs too (owner's list, 4 Dec): every customer's blocks as "By customer" makes them (a PI with
+ * its invoices, invoices of one PI linked, a lone invoice), in one list, newest first, each with its customer's name.
+ */
+export function latestBlocks(customers: { name: string; invoices: ConvInvoice[]; pis?: ConvPi[] }[]): (ConvBlock & { customer: string })[] {
+  const newest = (b: ConvBlock) => [b.piDoc?.date ?? "", ...b.invoices.map((i) => i.date)].sort().at(-1) ?? "";
+  const num = (b: ConvBlock) => b.invoices[0]?.number ?? b.piDoc?.number ?? "";
+  return customers
+    .flatMap((c) => blocksWithPis([...c.invoices].sort((a, b) => b.date.localeCompare(a.date) || b.number.localeCompare(a.number)), c.pis ?? []).map((b) => ({ ...b, customer: c.name })))
+    .map((b) => ({ b, at: newest(b), n: num(b) }))
+    .sort((x, y) => y.at.localeCompare(x.at) || y.n.localeCompare(x.n))
+    .map((x) => x.b);
+}
+
 export function blocksOf(invoices: ConvInvoice[]): ConvBlock[] {
   const count = new Map<string, number>();
   for (const i of invoices) if (i.pi) count.set(i.pi, (count.get(i.pi) ?? 0) + 1);

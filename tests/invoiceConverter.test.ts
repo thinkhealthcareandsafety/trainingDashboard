@@ -1,6 +1,6 @@
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { ewayFileName, groupByCustomer, isEwayFile, isPoFile, needsEway, poFileName, poFileTest, poState, splitAttachments, isSignedFile, signedFileName, partsFrom, mergedName, attachmentChoices, blocksWithPis, type ConvInvoice, type ConvPi } from "@/lib/invoiceConverterRules";
+import { ewayFileName, groupByCustomer, isEwayFile, isPoFile, needsEway, poFileName, poFileTest, poState, splitAttachments, isSignedFile, signedFileName, partsFrom, mergedName, attachmentChoices, blocksWithPis, latestBlocks, type ConvInvoice, type ConvPi } from "@/lib/invoiceConverterRules";
 import { dscSpot } from "@/lib/pdfMerge";
 import { db } from "@/lib/db";
 import { resetFakeDb } from "./fakes/db";
@@ -323,4 +323,21 @@ test("every PI is a block with its invoices inside (even none), newest first; cu
   assert.equal(custs[0].name, "Only PI Ltd");
   assert.equal(custs[0].pis?.length, 1);
   assert.equal(custs[0].latest, "2026-11-28");
+});
+
+test("Latest: PIs too, each customer's blocks in one list, newest first, with the customer (4 Dec)", () => {
+  const inv = (id: string, date: string, pi: string | null) => ({ id, number: `2026-01-${id}`, date, total: 1, status: "sent", pi, po: "No PO", poOk: false, poPdf: false, eway: null, ewayPdf: false, needsEway: false, ewayZoho: false, pending: false }) as ConvInvoice;
+  const pi = (id: string, number: string, date: string) => ({ id, number, date, total: 1, status: "open", po: "No PO", poOk: false, hasFiles: false }) as ConvPi;
+  const list = latestBlocks([
+    { name: "Acme Labs", invoices: [inv("700", "2026-11-30", "Performa-25-1260"), inv("650", "2026-10-01", null)], pis: [pi("a", "Performa-25-1260", "2026-11-25")] },
+    { name: "Blue School", invoices: [inv("710", "2026-11-29", null), inv("711", "2026-11-29", "Performa-25-1200"), inv("712", "2026-11-28", "Performa-25-1200")] },
+    { name: "Only PI Ltd", invoices: [], pis: [pi("b", "Performa-25-1290", "2026-12-02")] },
+  ]);
+  assert.deepEqual(list.map((b) => [b.customer, b.piDoc?.number ?? b.pi, b.invoices.map((i) => i.id)]), [
+    ["Only PI Ltd", "Performa-25-1290", []], // a PI with no invoice yet shows, at its own date
+    ["Acme Labs", "Performa-25-1260", ["700"]], // the PI with its invoice, at the invoice's date
+    ["Blue School", "Performa-25-1200", ["711", "712"]], // no PI record: its invoices still linked
+    ["Blue School", null, ["710"]],
+    ["Acme Labs", null, ["650"]],
+  ]);
 });
