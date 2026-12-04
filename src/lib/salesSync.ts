@@ -1,5 +1,6 @@
 import "server-only";
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
+import { Binary } from "mongodb";
 import type { ZohoInvoice, ZohoPayment, ZohoPI, ZohoQuote } from "./types";
 import { syncWindowStart, ymd } from "./dates";
 import { db } from "./db";
@@ -233,6 +234,36 @@ export async function keptSalesDocs<T extends { _id: string }>(): Promise<T[]> {
   return readChanged<T>("salesDocs", await salesVersion());
 }
 
+/*
+ * The finished board, zipped (4 Dec: a fresh server's first Sales open took ~8.4 s, building it from the Sales copy's pack
+ * and the Analytics item tables, 676 KB on the slowed database). The first server to build a version saves it in
+ * `packs` under that version (~1.6 MB of JSON, a few hundred KB zipped); any other server reads that one document instead.
+ * Any trouble: it simply builds the board as before.
+ */
+type BoardPack = { _id: string; key: string; gz: Binary; at: string };
+const BOARD_PACK = "salesBoard";
+const boardPacks = async () => (await db()).collection<BoardPack>("packs");
+
+async function readBoardPack(key: string): Promise<SalesResponse | null> {
+  try {
+    const d = await (await boardPacks()).findOne({ _id: BOARD_PACK, key });
+    if (!d?.gz || d.key !== key) return null;
+    return JSON.parse(gunzipSync(d.gz.buffer).toString("utf8")) as SalesResponse;
+  } catch (e) {
+    console.warn(`[sales] board pack unreadable (${e instanceof Error ? e.message : e})`);
+    return null;
+  }
+}
+
+async function writeBoardPack(key: string, data: SalesResponse): Promise<void> {
+  try {
+    const gz = gzipSync(JSON.stringify(data));
+    await (await boardPacks()).replaceOne({ _id: BOARD_PACK }, { key, gz: new Binary(gz), at: new Date().toISOString() }, { upsert: true });
+  } catch (e) {
+    console.warn(`[sales] board pack not written (${e instanceof Error ? e.message : e})`);
+  }
+}
+
 /** The board's data, rebuilt only when the Sales copy (or the Training board's copy, for training-only) changed. */
 export async function salesData(): Promise<SalesResponse> {
   const [state, zoho, za, local] = await Promise.all([loadState(), (await kv()).findOne({ _id: "zoho_state" }, { projection: { version: 1 } }), (await kv()).findOne({ _id: "za_state" }, { projection: { refreshedAt: 1 } }), localVersion().catch(() => 0)]);
@@ -240,6 +271,12 @@ export async function salesData(): Promise<SalesResponse> {
   // dashboard just changed in Zoho and wrote here (writeThrough.ts, live refresh 13 Nov).
   const key = `${SHAPE}|${state.version}|${zoho?.version ?? 0}|${za?.refreshedAt ?? ""}|${local}`;
   if (G.__thSales?.key === key) return { ...G.__thSales.data, syncedAt: state.syncedAt ?? G.__thSales.data.syncedAt };
+  // Built already by another server for this same version: one zipped document instead of building it again.
+  const packed = await readBoardPack(key);
+  if (packed) {
+    G.__thSales = { key, data: packed };
+    return { ...packed, syncedAt: state.syncedAt ?? packed.syncedAt };
+  }
   // Only the documents that changed since this server last read them (3 Dec: was the whole 2.4 MB + 0.5 MB each time).
   const [rows, payRows, only, items, fireItems] = await Promise.all([
     readChanged<SalesRow>("salesDocs", `${state.version}|${local}`),
@@ -265,6 +302,7 @@ export async function salesData(): Promise<SalesResponse> {
     pending: of("invoices").filter((r) => paidSome(r.row) && !byInvoice.has(r.id)).length || undefined,
   };
   G.__thSales = { key, data };
+  await writeBoardPack(key, data);
   return data;
 }
 

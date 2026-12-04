@@ -35,3 +35,21 @@ test("after a sync changes a document, the Sales board follows", async () => {
   await put("kv", "zoho_state", { version: 2, cursors: {} });
   assert.deepEqual((await salesData()).quotes.map((q) => q.number), []);
 });
+
+const freshServer = () => { (globalThis as { __thSales?: unknown }).__thSales = null; };
+
+test("a fresh server reads the board another server built for the same version, instead of building it", async () => {
+  await salesData();
+  freshServer();
+  // Gone from the Sales copy: only the saved board can still answer QT-2.
+  await (await c("salesDocs")).deleteOne({ _id: "estimates:e2" });
+  assert.deepEqual((await salesData()).quotes.map((q) => q.number), ["QT-2"]);
+});
+
+test("a saved board from an older version is not used", async () => {
+  await salesData();
+  freshServer();
+  await (await c("salesDocs")).deleteOne({ _id: "estimates:e2" });
+  await put("kv", "sales_state", { version: 2, cursors: {}, syncedAt: "2026-12-04T10:00:00.000Z" });
+  assert.deepEqual((await salesData()).quotes.map((q) => q.number), []);
+});
