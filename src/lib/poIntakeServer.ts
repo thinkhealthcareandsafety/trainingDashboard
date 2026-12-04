@@ -927,7 +927,14 @@ export async function makePi(id: string, me: { id: string; name: string }, finan
   const lock = await (await pos()).updateOne({ _id: id, pi: { $exists: false }, piBusy: { $exists: false } } as never, { $set: { piBusy: now() } } as never);
   if (!lock.modifiedCount) throw new Error("The PI is being made already. Refresh in a minute.");
   try {
-    if (d.quote.made) { const { setQuoteStatus } = await import("./quotations"); await setQuoteStatus(d.quote.id, "accepted").catch(() => {}); }
+    // Zoho converts only an Accepted quote (4 Dec: a picked draft was refused, "Only accepted quotes can be converted"):
+    // made or picked, its status is read from Zoho now; a draft is marked Sent first, then Accepted (the PO is the yes).
+    {
+      const { booksApi, setQuoteStatus } = await import("./quotations");
+      const status = String(((await booksApi("GET", `/estimates/${d.quote.id}`)).estimate as { status?: string } | undefined)?.status ?? "");
+      if (status === "draft") await setQuoteStatus(d.quote.id, "sent");
+      if (status !== "accepted" && status !== "invoiced") await setQuoteStatus(d.quote.id, "accepted");
+    }
     const items = ((await kvDoc<{ items?: ZItem[] }>("zoho_items")) as { items?: ZItem[] } | null)?.items ?? [];
     const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
     // Claude's reading of the PO fills the PI too: its prices per matched item and its payment terms (owner, 2 Dec).
