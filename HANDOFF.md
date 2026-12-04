@@ -14,6 +14,14 @@ a few scheduled runs' logs (signed-in GitHub, job → raw log; most should say `
 replacing servers) and time first opens when no sync is running. If Sales / Logistics stay slow right after a sync, the
 cost is the per-document hash list on the slowed database, not cold servers.
 
+**Later the same day (pushed, with keep-warm SITE switched to work.thinkhealth.in):** Sales rebuild takes zohoDocs from the kept copy (`salesSync keptZohoDocs`,
+same `zohoDocsVersion` as the snapshot; during a sync `fresh` = full hash check). `salesDetails` is ~14 MB, so it stays
+an item-id-only find. Measured read-only from the office: the two removed reads were only ~1 s together; what's left
+after a sync is the salesDocs hash list (2.7 s, 256 KB). A **fresh** server's Sales costs the salesDocs pack (4.5 s) +
+Analytics item tables (7 s, 676 KB) in parallel ≈ the 9.1 s seen at 10:03, so those browser opens went to servers the
+warm-up never reached (no sync ran in between). The real lever is getting the warm calls to the servers people use
+(try `work.thinkhealth.in` as SITE, or a ping from India, e.g. the office mini PC). Scheduled runs hadn't started by 10:02.
+
 1. **Keep-warm** (`src/lib/warm.ts`, `.github/workflows/keep-warm.yml`): GitHub calls 7 heavy routes (store, sales,
    invoice-converter, logistics-po, quotations, zoho/meta, accounts) with `?warm=1` + `Bearer CRON_SECRET` every 5 min,
    8:30 am–8:25 pm IST Mon–Sat, and on each successful Production `deployment_status`. Each route's GET starts with

@@ -3,7 +3,7 @@ import { after } from "next/server";
 import type { AedInvoice, PipelineDoc, Training, ZohoInvoice, ZohoLead, ZohoPayment, ZohoPI, ZohoQuote } from "./types";
 import { fiscalYearStart, syncWindowStart, ymd } from "./dates";
 import { db, mongoConfigured } from "./db";
-import { kvDoc, readAll, readChanged } from "./cachedRead";
+import { kvDoc, readAll, readChanged, zohoDocsVersion } from "./cachedRead";
 import { bump, localVersion } from "./changes";
 import { checkGratitudeReplies } from "./gratitudeReplies";
 import { checkAedReplies } from "./aedReplies";
@@ -641,7 +641,7 @@ async function readSnapshot(): Promise<Snapshot | null> {
       // Customers rarely change between syncs: download them only when they did (cachedRead.ts, 27 Oct).
       readAll<ZohoLead>("zohoCustomers").then((r) => r.docs),
       // Only the documents that changed since this server last read them (cachedRead.ts readChanged, 3 Dec).
-      readChanged<StoredDoc>("zohoDocs"),
+      readChanged<StoredDoc>("zohoDocs", zohoDocsVersion(state.version ?? 0, local)),
       // Payments too (4 Dec): all of them were downloaded again on every reload.
       readChanged<StoredPayments>("zohoPayments"),
       kvDoc<{ items?: ZItem[] }>("zoho_items"),

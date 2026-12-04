@@ -153,6 +153,9 @@ async function readAllNow<T>(name: string): Promise<{ docs: T[]; fp: string }> {
 type DiffEntry = { hash: Map<string, string>; docs: Map<string, unknown>; version?: string };
 const diffCache = new Map<string, DiffEntry>();
 
+/** zohoDocs' version for readChanged: the Zoho sync's counter and the dashboard's own writes (zohoSync.ts, salesSync.ts). */
+export const zohoDocsVersion = (syncVersion: number, local: number) => String(syncVersion * 1_000_000 + local);
+
 /** `version`: when the caller knows the collection's version (a sync counter) and it hasn't moved, nothing is read. */
 type ChangedPack = { hash: [string, string][]; docs: [string, unknown][] };
 

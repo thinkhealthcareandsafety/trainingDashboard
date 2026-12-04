@@ -5,7 +5,7 @@ import { syncWindowStart, ymd } from "./dates";
 import { db } from "./db";
 import { localVersion } from "./changes";
 import { type Kind, type ZDoc, type ZItem, KINDS, docIdOf, fetchDetail, fetchInvoicePaymentRows, itemSets, listAll, listChangedSince, lmtOf, pool, toInvoice, toPayments, toPI, toQuote } from "./zoho";
-import { kvDoc, readChanged } from "./cachedRead";
+import { kvDoc, readChanged, zohoDocsVersion } from "./cachedRead";
 
 /*
  * The Sales board's copy of Zoho Books (owner, 30 Oct: "a sales dashboard … all items but the training ones"): every
@@ -55,7 +55,7 @@ async function analyticsItems(): Promise<[string, string][]> {
 }
 
 /** Each document's item ids: the Analytics copy, the Training board's copy (it has training documents' lines), and Books reads. */
-async function docItems(): Promise<Lines> {
+async function docItems(fresh = false): Promise<Lines> {
   const out: Lines = new Map();
   const add = (key: string, item: unknown) => { if (item === undefined || item === null || item === "") return; const s = out.get(key) ?? new Set<string>(); s.add(String(item)); out.set(key, s); };
   try {
@@ -63,8 +63,9 @@ async function docItems(): Promise<Lines> {
   } catch (e) {
     console.error(`[sales] Analytics copy unavailable for Fire Safety: ${e instanceof Error ? e.message : e}`);
   }
-  for (const d of await (await col<TrainingDoc>("zohoDocs")).find({ "doc.line_items.0": { $exists: true } }, { projection: { "doc.line_items.item_id": 1 } }).toArray())
+  for (const d of await keptZohoDocs(fresh))
     for (const li of (d.doc?.line_items as ZDoc[]) ?? []) add(d._id, li.item_id);
+  // Only the item ids: the whole collection is ~14 MB (4 Dec), too much to keep a copy of.
   for (const d of await (await col<Detail>("salesDetails")).find({}, { projection: { "doc.line_items.item_id": 1 } }).toArray())
     for (const li of (d.doc?.line_items as ZDoc[]) ?? []) add(d._id, li.item_id);
   return out;
@@ -107,13 +108,25 @@ async function loadState(): Promise<SalesState> {
   return s ?? { _id: "sales_state", version: 0, cursors: {} };
 }
 
+/**
+ * The Training board's copy (zohoDocs) as this server keeps it (cachedRead.ts), the same copy zohoSync's snapshot uses and
+ * under the same version, so neither reads again while it hasn't changed. 4 Dec: the first Sales open after each sync took
+ * ~9 s, reading every document's lines from the slowed database twice.
+ */
+async function keptZohoDocs(fresh = false): Promise<TrainingDoc[]> {
+  // During a sync (fresh): its new documents are written but the counter hasn't moved yet, so check every hash.
+  if (fresh) return readChanged<TrainingDoc>("zohoDocs");
+  const [z, local] = await Promise.all([(await kv()).findOne({ _id: "zoho_state" }, { projection: { version: 1 } }), localVersion().catch(() => 0)]);
+  return readChanged<TrainingDoc>("zohoDocs", zohoDocsVersion(Number(z?.version ?? 0), local));
+}
+
 /** Document keys ("estimates:<id>") that are training-only, from the Training board's copy (it holds their lines). */
-async function trainingOnly(): Promise<Set<string>> {
+async function trainingOnly(fresh = false): Promise<Set<string>> {
   const items = ((await kvDoc<{ items?: ZItem[] }>("zoho_items"))?.items as ZItem[] | undefined) ?? [];
   const training = itemSets(items).training;
-  const docs = await (await col<TrainingDoc>("zohoDocs")).find({ training: true }, { projection: { kind: 1, id: 1, "doc.line_items.item_id": 1, "doc.line_items.name": 1 } }).toArray();
   const only = new Set<string>();
-  for (const d of docs) {
+  for (const d of await keptZohoDocs(fresh)) {
+    if (!d.training) continue;
     const lines = ((d.doc?.line_items as ZDoc[]) ?? []).filter((li) => !INCIDENTAL.test(String(li.name ?? "")));
     if (lines.length && lines.every((li) => training.has(String(li.item_id)))) only.add(`${d.kind}:${d.id}`);
   }
@@ -167,7 +180,7 @@ export async function syncSales(full: boolean, changes?: SharedChanges): Promise
 
   // Payments of the invoices that received money and changed since their payments were read (training-only ones aside).
   const pays = await col<SalesPays>("salesPayments");
-  const only = await trainingOnly();
+  const only = await trainingOnly(true);
   const invoices = (await docs.find({ kind: "invoices" }, { projection: { id: 1, lmt: 1, date: 1, "row.total": 1, "row.balance": 1, "row.status": 1 } }).toArray())
     .filter((d) => !only.has(d._id) && paidSome(d.row));
   const read = new Map((await pays.find({}, { projection: { rows: 0 } }).toArray()).map((p) => [p._id, p.lmt]));
@@ -179,7 +192,7 @@ export async function syncSales(full: boolean, changes?: SharedChanges): Promise
   // Lines of new documents the Analytics copy doesn't have yet (Fire Safety board) — newest first, a few a sync.
   let linesRead = 0;
   try {
-    const known = await docItems();
+    const known = await docItems(true);
     const recent = ymd(new Date(Date.now() - LINES_DAYS * 86_400_000));
     const missing = (await docs.find({ date: { $gte: recent } }, { projection: { kind: 1, id: 1, date: 1, lmt: 1 } }).toArray())
       .filter((d) => !known.has(d._id) && !only.has(d._id)).sort((a, b) => b.date.localeCompare(a.date)).slice(0, LINES_BATCH);

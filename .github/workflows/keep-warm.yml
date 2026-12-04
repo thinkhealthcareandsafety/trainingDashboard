@@ -29,7 +29,8 @@ jobs:
       - name: Call the heavy pages
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
-          SITE: https://training-dashboard-zeta-ten.vercel.app
+          # The address the team uses (4 Dec: calls to the vercel.app address seemed to warm servers the team never reached).
+          SITE: https://work.thinkhealth.in
         run: |
           if [ -z "$CRON_SECRET" ]; then
             echo "::warning::CRON_SECRET is not set in this repository's Actions secrets — skipping."
