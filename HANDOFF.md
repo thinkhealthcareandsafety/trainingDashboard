@@ -1,6 +1,66 @@
 # Handoff — ThinkHealth Training Dashboard
 
-## Latest: session 45, Thu 3 Dec 2026 — read this block first
+## Latest: session 46, Fri 4 Dec 2026 — read this block first
+
+_Same rules as below (push only on "push"; short plain replies; no secrets printed; no test data in cardEvents; repo
+PUBLIC: made-up data only in code/tests). After a push: **Ctrl+Shift+R**._
+
+**Pushed (all live):** `2e0c44f` PI training date both ways + login for Zoho-sent training quotes · `0aec777` `fbde684`
+`a2a5c92` speed · `3efe2a7` `a4c53b3` `99d2194` PI-date fixes · `d9ebea1` packs · `e81bbbc` **`$$ROOT` fix** · `715bcc4`
+Invoice Converter + Quotations · `f944d0a` Logistics. 497 tests pass.
+
+1. **Speed on the slowed free database (Atlas M0 ~100 KB/s once over 10 GB/week).** Everything big now comes from copies
+   each server keeps (`src/lib/cachedRead.ts`), downloading only what changed:
+   - `readAll` (team collections, customers): fingerprint, then 128 hashed parts, only moved parts come down.
+   - `readChanged` (zohoDocs, salesDocs, salesPayments, invoiceExtras): per-document `$toHashedIndexKey: "$$ROOT"`
+     diff; no hashes (empty / fake db) → plain read.
+   - `kvDoc` (zoho_items, sureship_ships): hash check, then findOne.
+   - **Packs**: collection `packs` holds gzipped BSON of cardEvents, zohoDocs, zohoCustomers, salesDocs, salesPayments; a
+     fresh server starts from the pack; rewritten when a read fetched > 10 % (at most every 10 min).
+   - In-flight sharing: two requests on one server share one download.
+   - `salesSync.keptSalesDocs()` = the kept Sales copy keyed on `salesVersion()`. **Any write into salesDocs must
+     `bump("local")`** (changes.ts) or pages show the old value until the next sync (invoiceConverter.ts / piFiles.ts do).
+   - `/api/store` answers "same" from fingerprints before downloading.
+   - Sync now = quick sync; Admin's "Full check" link in the sync log does the full one (`?full=1`).
+2. **Bug fixed today:** `d9ebea1` turned `"$$ROOT"` into `"$ROOT"` (a JS `.replace()` replacement string eats `$$`), so for
+   ~2 h edited Zoho / Sales documents didn't come through. `tests/mongoVars.test.ts` now fails on any one-dollar Mongo
+   variable. **Patch with the Edit tool or split/join, never `.replace()` with code in the replacement.**
+3. **Measured live (warm server):**
+
+   | Page | Time |
+   |---|---|
+   | Board / store | 0.4 s |
+   | Accounts | 0.5 s |
+   | Training Manager | 0.5 s |
+   | Sales | 0.1 s |
+   | Quotations | 0.2–0.3 s |
+   | Invoice Converter | 1.1 s (was 19.9 s) |
+   | Logistics | 2.1 s (was 7.3 s) |
+   | Logistics, Waiting for PO | 0.6 s (was ~11 s) |
+
+   Database downloads: 296 MB at 1–2 pm → about 80 MB an hour after.
+4. **PI Training Date sync** (piTrainingDate.ts / piDateRules.ts) live-tested both ways: Zoho → board on the next sync
+   (`piDatesAfterSync` after the state save; `piDatesMoved` cheap check); board → Zoho in ~1 min (store route
+   `maxDuration = 300` for its after()). Test data cleaned up; "Think Safety" coordinator and "Test Finance" contacts kept
+   on Dashboard Testing.
+5. **Byte meter (temporary)** in `db.ts`: monitorCommands on Vercel only, totals per IST hour into `dbUsage`. Read it
+   with a read-only script (group by hour, top "<cmd>:<coll>" keys), then **remove it** (attachMeter / flushMeter /
+   meterKey and the `monitorCommands` option).
+
+**Next session (owner said "go", 4 Dec):**
+1. **First open on a fresh server is 25–35 s** (after every push and when Vercel starts a server). Owner OK'd a
+   keep-warm: e.g. a light scheduled hit every few minutes on the heavy routes (store, sales, invoice-converter,
+   logistics-po, quotations) so servers stay warm and copies loaded. Check what Vercel's free plan allows (cron limits,
+   4 h CPU/month) before choosing; keep it cheap on CPU and database downloads.
+2. `/api/zoho/meta` (team + customer pickers, background on every page) takes ~4.6 s: look at `metaData(getSnapshot())`.
+3. Read the byte meter for a full day, then remove it (point 5).
+
+**Waiting on the owner:** pendrive admin-rights wipe step; whether Zia's changed prices should also update the Zoho
+quote and its PDF; Vercel 2FA setup (needed to read Vercel logs).
+
+---
+
+## Earlier: session 45, Thu 3 Dec 2026
 
 _Same rules as below (push only on "push"; short plain replies; no secrets printed; no test data in cardEvents; repo
 PUBLIC: made-up data only in code/tests). After a push: **Ctrl+Shift+R**._
