@@ -50,8 +50,9 @@ export function pullDecision(x: PullInput): { set?: string; note: PiDateMemo } {
   if (x.memo?.zoho === zoho) return { note }; // Zoho hasn't changed since we last saw (or wrote) it
   const first = firstDay(x.board);
   if (first === zoho) return { note };
-  // No date on the board yet: only a PI in use (not a draft, not waiting for Mark confirmed) schedules the card.
-  if (!first && (x.piStatus === "draft" || x.pendingConfirm)) return { note };
+  // No date on the board yet: only a PI in use (not a draft, not waiting for Mark confirmed) schedules the card. Not noted
+  // as seen (4 Dec), so once the PI is confirmed its date still comes through.
+  if (!first && (x.piStatus === "draft" || x.pendingConfirm)) return { note: x.memo ?? {} };
   const days = first && x.board ? moveDays(x.board.dates, zoho) : [zoho];
   return { set: days.join(","), note };
 }

@@ -45,6 +45,21 @@ async function remember(rows: { so: string; zoho: string }[]): Promise<void> {
   await (await memoCol()).bulkWrite(rows.map((r) => ({ replaceOne: { filter: { _id: r.so }, replacement: { _id: r.so, so: r.so, zoho: r.zoho, at }, upsert: true } })), { ordered: false });
 }
 
+/**
+ * Cheap check before the full one (4 Dec): only the training PIs' date fields (~40 KB), against what we last saw. True when a
+ * PI in use has a Training Date we haven't seen, so the sync loads the Zoho copy and the board only then.
+ */
+export async function piDatesMoved(): Promise<boolean> {
+  if (!live()) return false;
+  const rows = await (await db()).collection<{ _id: string; id: string; status?: string; doc: Record<string, unknown> }>("zohoDocs")
+    .find({ kind: "salesorders", training: true }, { projection: { id: 1, status: 1, "doc.cf_training_date": 1, "doc.custom_fields.api_name": 1, "doc.custom_fields.customfield_id": 1, "doc.custom_fields.value": 1 } }).toArray();
+  const memos = new Map((await readAll<Omit<MemoDoc, "_id">>("piTrainingDates")).docs.map((m) => [m.so, m.zoho]));
+  return rows.some((r) => {
+    const zoho = zohoTrainingDate(r.doc);
+    return Boolean(zoho) && !["draft", "void"].includes(String(r.status ?? "")) && memos.get(String(r.id)) !== zoho;
+  });
+}
+
 type Snap = NonNullable<Awaited<ReturnType<typeof import("./zohoSync").getSnapshot>>>;
 
 /** Zoho → board, after a sync. Returns how many cards got Zoho's date. */

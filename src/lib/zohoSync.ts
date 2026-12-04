@@ -535,9 +535,9 @@ export async function runSync({ force = false, full = false, ...who }: { force?:
     // The PI's Training Date in Zoho → the Training board (owner, 4 Dec: two-way, piTrainingDate.ts). Only when the copy
     // moved since the last look (building the board costs CPU), and on its own: it never fails the sync. Only on a server
     // that already holds the copy (4 Dec: loading it just for this downloaded several MB on the slowed free database);
-    // the next sync on a warm server does it.
+    // otherwise only when a PI's date looks new (piDatesMoved: ~40 KB; 4 Dec: the warm-only check missed every sync).
     try {
-      const snap = G.__thSnap ? await getSnapshot() : null;
+      const snap = G.__thSnap || (await (await import("./piTrainingDate")).piDatesMoved()) ? await getSnapshot() : null;
       if (snap && snap.version !== G.__thPiDatesAt) {
         G.__thPiDatesAt = snap.version;
         await (await import("./piTrainingDate")).pullPiDates(snap);

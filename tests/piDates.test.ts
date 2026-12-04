@@ -34,6 +34,9 @@ test("first run only notes; empty, void, completed and dateless drafts are left 
   // no date on the board yet: a draft PI, or one waiting for Mark confirmed, doesn't schedule the card
   assert.equal(pullDecision({ ...base, zoho: "2026-12-15", piStatus: "draft", memo: undefined, board: undefined }).set, undefined);
   assert.equal(pullDecision({ ...base, zoho: "2026-12-15", pendingConfirm: true, memo: undefined, board: undefined }).set, undefined);
+  // ...and the date isn't noted as seen, so it comes through once the PI is confirmed (4 Dec)
+  assert.equal(pullDecision({ ...base, zoho: "2026-12-15", piStatus: "draft", memo: undefined, board: undefined }).note.zoho, undefined);
+  assert.equal(pullDecision({ ...base, zoho: "2026-12-15", memo: undefined, board: undefined }).set, "2026-12-15");
   // a PI in use with a date and nothing on the board: scheduled from Zoho (also from TBD)
   assert.equal(pullDecision({ ...base, zoho: "2026-12-15", memo: undefined, board: undefined }).set, "2026-12-15");
   assert.equal(pullDecision({ ...base, zoho: "2026-12-15", memo: { zoho: "" }, board: { status: "tbd", dates: [] } }).set, "2026-12-15");
