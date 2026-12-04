@@ -48,8 +48,25 @@ async function serviceInvoices(ids: Set<string>): Promise<Set<string>> {
   }
 }
 
+/**
+ * SureShip's kept copy, only what Accounts uses: invoice, PI and delivery date of delivered shipments (~30 KB of the
+ * 580 KB doc; the free database is slowed once over its weekly transfer, 4 Dec). Read again only when the doc changed
+ * (a tiny hash check first, like kvDoc). Where the database can't run the aggregation (tests), the whole doc.
+ */
+const slimShips: { h?: string; list: ShipLite[] } = { list: [] };
 async function keptShipments(): Promise<ShipLite[]> {
-  return ((await kvDoc<{ list?: ShipLite[] }>("sureship_ships"))?.list) ?? [];
+  const col = (await db()).collection<{ _id: string }>("kv");
+  const match = { $match: { _id: "sureship_ships" } };
+  const [r] = await col.aggregate<{ h: unknown }>([match, { $project: { _id: 0, h: { $toHashedIndexKey: "$$ROOT" } } }]).toArray().catch(() => [] as { h: unknown }[]);
+  if (!r) return ((await kvDoc<{ list?: ShipLite[] }>("sureship_ships"))?.list) ?? [];
+  if (slimShips.h === String(r.h)) return slimShips.list;
+  const [d] = await col.aggregate<{ list?: ShipLite[] }>([match, { $project: { _id: 0, list: { $map: {
+    input: { $filter: { input: { $ifNull: ["$list", []] }, as: "s", cond: { $gt: ["$$s.deliveredAt", null] } } },
+    as: "s", in: { invoice: "$$s.invoice", pi: "$$s.pi", deliveredAt: "$$s.deliveredAt" },
+  } } } }]).toArray();
+  slimShips.h = String(r.h);
+  slimShips.list = d?.list ?? [];
+  return slimShips.list;
 }
 
 export async function accountsBoard(): Promise<{ customers: AccCustomer[] }> {

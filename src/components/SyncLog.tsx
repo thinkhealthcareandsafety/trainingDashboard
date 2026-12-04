@@ -196,7 +196,7 @@ function HourRow({ log, h, next }: { log: Log; h: number; next?: number }) {
   );
 }
 
-export function SyncLogWindow({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function SyncLogWindow({ open, onClose, onFullCheck, checking }: { open: boolean; onClose: () => void; onFullCheck?: () => void; checking?: boolean }) {
   const [day, setDay] = useState(todayIst);
   const [log, setLog] = useState<Log | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -241,6 +241,12 @@ export function SyncLogWindow({ open, onClose }: { open: boolean; onClose: () =>
         <button className={navBtn} aria-label="Previous day" disabled={day <= firstDay} onClick={() => setDay(shiftDay(day, -1))}>◀</button>
         <span className="min-w-[150px] text-center text-[13.5px] font-semibold text-ink">{day === today ? "Today" : dayLabel(day)}</span>
         <button className={navBtn} aria-label="Next day" disabled={day >= today} onClick={() => setDay(shiftDay(day, 1))}>▶</button>
+        {onFullCheck && (
+          <button className="press ml-2 rounded-full px-2.5 py-1 text-[12px] font-semibold text-brand hover:bg-surface-2 disabled:opacity-40" disabled={checking}
+            title="Reads every document from Zoho, deletions too (about 2 minutes). Sync now does a quick check." onClick={onFullCheck}>
+            {checking ? "Syncing…" : "Full check"}
+          </button>
+        )}
         <span className="ml-auto text-right text-[12px] leading-snug text-muted">
           {shown && !sunday && <>{synced} of {plural(passed.length, "hour")} synced<br /></>}
           {shown && <>{plural(shown.calls, "Zoho call")} this day</>}

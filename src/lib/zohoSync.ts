@@ -531,9 +531,11 @@ export async function runSync({ force = false, full = false, ...who }: { force?:
       console.error(`[sales sync] failed: ${log.salesError}`);
     }
     // The PI's Training Date in Zoho → the Training board (owner, 4 Dec: two-way, piTrainingDate.ts). Only when the copy
-    // moved since the last look (building the board costs CPU), and on its own: it never fails the sync.
+    // moved since the last look (building the board costs CPU), and on its own: it never fails the sync. Only on a server
+    // that already holds the copy (4 Dec: loading it just for this downloaded several MB on the slowed free database);
+    // the next sync on a warm server does it.
     try {
-      const snap = await getSnapshot();
+      const snap = G.__thSnap ? await getSnapshot() : null;
       if (snap && snap.version !== G.__thPiDatesAt) {
         G.__thPiDatesAt = snap.version;
         await (await import("./piTrainingDate")).pullPiDates(snap);
@@ -687,15 +689,16 @@ export async function getSnapshot(force = false): Promise<Snapshot | null> {
 
 /**
  * "Sync now": runs a sync and waits for it — at most once a minute for everyone together. False if it was too soon.
- * It is a full check (deletions in Zoho too, ~1 min) unless one ran in the last 10 minutes; then a quick one.
+ * A quick one (4 Dec: a full check reads every document, ~2 min on the slowed free database); a full check (deletions
+ * in Zoho too) only when asked (`wantFull`, the sync log's "Full check") and none ran in the last 10 minutes.
  */
-export async function forceSync(by?: string): Promise<false | "full" | "quick"> {
+export async function forceSync(by?: string, wantFull = false): Promise<false | "full" | "quick"> {
   const store = await kv();
   const last = Number((await store.findOne({ _id: "zoho_last_forced" }))?.at ?? 0);
   if (Date.now() - last <= FORCE_GAP_MS) return false;
   await store.replaceOne({ _id: "zoho_last_forced" }, { at: Date.now() }, { upsert: true });
   const { reconcileAt } = await loadState();
-  const full = !reconcileAt || Date.now() - reconcileAt > FULL_GAP_MS;
+  const full = wantFull && (!reconcileAt || Date.now() - reconcileAt > FULL_GAP_MS);
   await runSync({ force: true, full, trigger: "manual", by });
   return full ? "full" : "quick";
 }

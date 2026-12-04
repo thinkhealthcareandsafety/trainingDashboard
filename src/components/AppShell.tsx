@@ -202,18 +202,20 @@ function useZohoSync(active: boolean) {
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [active, beat]);
-  const syncNow = async () => {
+  // Quick sync; the full check (every document, deletions too) only from the sync log's "Full check" (4 Dec: the slowed free database).
+  const syncNow = async (full = false) => {
     if (forcing) return;
     setForcing(true);
     try {
-      const res = await fetch("/api/zoho/sync", { method: "POST", cache: "no-store" });
+      const res = await fetch(`/api/zoho/sync${full ? "?full=1" : ""}`, { method: "POST", cache: "no-store" });
       const j = (await res.json()) as SyncInfo;
       take(j);
       toast({
         text: j.error ? `Zoho sync failed: ${j.error}`
           : !j.ran ? "Synced less than a minute ago — try again in a moment"
           : j.full ? "Synced with Zoho Books — full check, deletions included"
-          : "Synced with Zoho Books — quick check (a full one ran in the last 10 minutes)",
+          : full ? "Synced with Zoho Books — quick check (a full one ran in the last 10 minutes)"
+          : "Synced with Zoho Books — quick check",
       });
     } catch (e) {
       toast({ text: `Zoho sync failed: ${String(e)}` });
@@ -311,7 +313,7 @@ export function HeaderTools() {
       {info?.enabled !== false && (
         <span className="inline-flex items-center gap-1 rounded-full bg-surface p-1 shadow-card">
           <button
-            onClick={syncNow}
+            onClick={() => syncNow()}
             disabled={syncing}
             title={`Fetch the latest from Zoho Books now\nLast sync: ${info ? last : "Checking…"}\nNext sync: ${info ? next : "—"}${info?.error ? `\nLast try failed: ${info.error}` : ""}`}
             className={`press inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold disabled:opacity-70 ${info?.error ? "bg-high-bg text-high" : "bg-brand-soft text-brand hover:brightness-95"}`}
@@ -494,7 +496,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </Link>
             <div className="ml-auto flex items-center gap-1.5">
               {zoho.info?.enabled !== false && (
-                <button onClick={zoho.syncNow} disabled={zoho.syncing} aria-label="Sync now" title="Fetch the latest from Zoho Books now"
+                <button onClick={() => zoho.syncNow()} disabled={zoho.syncing} aria-label="Sync now" title="Fetch the latest from Zoho Books now"
                   className={`press inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold disabled:opacity-70 ${zoho.info?.error ? "bg-high-bg text-high" : "bg-brand-soft text-brand"}`}>
                   <SyncIcon spin={zoho.syncing} />{zoho.syncing ? "Syncing…" : "Sync"}
                 </button>
@@ -524,7 +526,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </nav>
       {moreOpen && <MoreSheet sections={sections} isOnPage={isOnPage} me={me} tools={tools} onClose={closeMore} />}
 
-      {logOpen && <SyncLogWindow open onClose={() => setLogOpen(false)} />}
+      {logOpen && <SyncLogWindow open onClose={() => setLogOpen(false)} {...(isAdmin(me) ? { onFullCheck: () => zoho.syncNow(true), checking: zoho.syncing } : {})} />}
       {themeOpen && <ThemePicker me={me.id} onClose={closeTheme} />}
       {analyticsOpen && <AnalyticsConnect onClose={closeAnalytics} />}
       <RevertConfirm />
