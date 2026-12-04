@@ -1,7 +1,7 @@
 // Accept date → Performa (owner, 12 Nov): the rules, the confirmed state, and the routes — Zoho is never reached in tests.
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { PI_NEED_LABEL, acceptDefaults, editOf, fieldsFromZoho, pickedForZohoTrainer, piEmail, piMissing, piStatusLabel, readPiEdit, readPiEmailFields, readTrainers, trainerFromZoho, trainingNote, zohoCustomFields, zohoTrainer, zohoTrainerFor } from "@/lib/performaRules";
+import { PI_NEED_LABEL, acceptDefaults, editOf, fieldsFromZoho, pickedForZohoTrainer, piEmail, poPiFields, piMissing, piStatusLabel, readPiEdit, readPiEmailFields, readTrainers, trainerFromZoho, trainingNote, zohoCustomFields, zohoTrainer, zohoTrainerFor } from "@/lib/performaRules";
 import { TRAINERS } from "@/lib/pipeline";
 import { markConfirmed, markZohoConfirmed, propose, staffPortal, trainingsFor } from "@/lib/portalTrainings";
 import { POST as tmPost, GET as tmGet } from "@/app/api/training-management/route";
@@ -200,4 +200,23 @@ test("Mark confirmed's guide: what's still needed, in page order; the email's fi
   assert.deepEqual(piMissing(d, ["Sumit Shah"], { to: [], subject: " ", text: "Hi" }), ["to", "subject"]);
   assert.deepEqual(piMissing(d, [], { to: ["a@b.in"], subject: "S", text: "" }), ["trainers", "text"]);
   assert.equal(PI_NEED_LABEL.poDate, "Purchase Order Date");
+});
+
+test("a PI from a PO takes the quote's product type and its own business type, never Training without a date", () => {
+  const base = acceptDefaults(null, "2026-12-04", { name: "Made Up", phone: "9000000000", email: "made.up@example.com" }).fields;
+  const goods = poPiFields(base, "SAFETY Supplies", 0, 1);
+  assert.equal(goods.productType, "SAFETY Supplies");
+  assert.equal(goods.businessType, "Products");
+  assert.equal(goods.poNumber, "");
+  assert.equal(goods.trainingDate, "");
+  assert.equal(goods.financeName, "Made Up");
+  assert.equal(poPiFields(base, "AED Accessories ", 0, 2).productType, "AED Accessories"); // Zoho's stray spaces don't matter
+  assert.equal(poPiFields(base, "Sales", 0, 1).productType, "Other"); // a quote option the PI doesn't have
+  assert.equal(poPiFields(base, "", 0, 1).productType, "Other");
+  assert.equal(poPiFields(base, "AED", 1, 2).businessType, "Both");
+  assert.equal(poPiFields(base, "AED", 2, 2).businessType, "Services");
+  // what goes to Zoho: the PI's own option spelling, no PO number / training date fields
+  const z = zohoCustomFields(goods);
+  assert.ok(z.some((f) => f.value === "SAFETY Supplies"));
+  assert.ok(!z.some((f) => f.value === "Verbal" || f.value === "Training "));
 });

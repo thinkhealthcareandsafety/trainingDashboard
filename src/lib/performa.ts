@@ -1,8 +1,8 @@
 import "server-only";
-import { booksApi } from "./quotations";
+import { QUOTE_FIELDS, booksApi } from "./quotations";
 import { writeThroughLater } from "./writeThrough";
 import { db } from "./db";
-import { type PiDraft, type PiFields, type PiLine, acceptDefaults, fieldsFromZoho, financeFields, financeOfFields, readPiEdit, zohoCustomFields } from "./performaRules";
+import { type PiDraft, type PiFields, type PiLine, acceptDefaults, fieldsFromZoho, financeFields, financeOfFields, poPiFields, readPiEdit, zohoCustomFields } from "./performaRules";
 import type { Proposal } from "./portalRules";
 
 /*
@@ -52,6 +52,13 @@ export async function convertToPerforma(estimateId: string, proposal: Proposal |
   const e = (await booksApi("GET", `/estimates/${estimateId}`)).estimate as Z | undefined;
   if (!e) throw new Error("Zoho Books didn't give the quotation");
   const d = acceptDefaults(proposal, today, finance);
+  if (!proposal) {
+    // From a PO, not a training date: the quote's own Product Type, Business Type from its lines (poPiFields).
+    const custom = (e.custom_fields as { customfield_id?: unknown; value?: unknown }[] | undefined) ?? [];
+    const quoteType = str(custom.find((c) => str(c.customfield_id) === QUOTE_FIELDS.productType.id)?.value);
+    const items = ((e.line_items as Z[]) ?? []).map((li) => str(li.item_id)).filter(Boolean);
+    d.fields = poPiFields(d.fields, quoteType, items.filter((id) => trainingIds.has(id)).length, items.length);
+  }
   const lines = ((e.line_items as Z[]) ?? []).map((li) => ({
     item_id: str(li.item_id),
     ...(str(li.name) ? { name: str(li.name) } : {}),

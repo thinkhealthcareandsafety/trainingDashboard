@@ -71,6 +71,17 @@ export function acceptDefaults(p: Proposal | null, today: string, finance?: { na
 }
 
 /**
+ * A PI made from a PO (Logistics: no training date). Zoho refuses a PI whose Product Type is Training without a Training
+ * Date (live test, 4 Dec: "Product Type: Please Enter Training Date"), so it takes the quote's own Product Type (else
+ * Other), Business Type from its lines (Products / Services / Both), and no "Verbal" PO number (the PO's is set after).
+ */
+export function poPiFields(fields: PiFields, quoteProductType: string, trainingLines: number, lines: number): PiFields {
+  const pt = PI_FIELDS.productType.options.find((o) => sameOption(o, quoteProductType));
+  const businessType = trainingLines === 0 ? "Products" : trainingLines >= lines ? "Services" : "Both";
+  return { ...fields, poNumber: "", trainingDate: "", productType: (pt ?? "Other").trim(), businessType };
+}
+
+/**
  * Trainers before Mark confirmed (owner, 13 Nov: "how can I even make a training PI confirm when the trainers aren't
  * selected"): at least one, as picked or typed (our trainers, external names), no repeats.
  */
