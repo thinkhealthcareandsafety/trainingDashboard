@@ -1,4 +1,4 @@
-import { isWarmCall, warmUp } from "@/lib/warm";
+import { ROUTE_PIECES, isWarmCall, warmUp } from "@/lib/warm";
 import { signedInMember, unauthorized } from "@/lib/auth";
 import { canConvertInvoices, isAdmin } from "@/lib/roles";
 import { SURESHIP_URL, refreshShipments, saveSureship, sureshipInfo } from "@/lib/sureship";
@@ -40,7 +40,7 @@ let listCache: { key: string; at: number; body: Record<string, unknown> } | null
 const LIST_MS = 60_000;
 
 export async function GET(request: Request) {
-  if (isWarmCall(request)) return Response.json(await warmUp()); // keep-warm (warm.ts): before sign-in
+  if (isWarmCall(request)) return Response.json(await warmUp(ROUTE_PIECES["logistics-po"])); // keep-warm (warm.ts): before sign-in
   const me = await signedInMember(request);
   if (!me) return unauthorized();
   if (!may(me)) return json({ error: "Not for your account" }, 403);

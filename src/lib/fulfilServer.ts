@@ -87,7 +87,28 @@ function boardTraining(c: CardView, board: BoardTraining["board"], cards?: Map<s
   };
 }
 
-export async function boardTrainings(snap: Snap): Promise<{ board: BoardTraining[]; aedBoard: BoardTraining[]; aedWaiting: number }> {
+type BoardTrainings = { board: BoardTraining[]; aedBoard: BoardTraining[]; aedWaiting: number };
+/*
+ * Built once per change (4 Dec, Vercel CPU over the free 4 h a month: /api/trainings was the top route, ~230 ms of CPU a
+ * call, rebuilding both boards from every card event for each tab every 5 minutes). Same answer while the Zoho copy, the
+ * change log and the day are the same. Callers get the shared object: copy before changing it.
+ */
+const GB = globalThis as unknown as { __thBoardTrainings?: { key: string; data: Promise<BoardTrainings> } | null };
+export async function boardTrainings(snap: Snap): Promise<BoardTrainings> {
+  const { fp } = await readAll<CardEvent>("cardEvents");
+  // "0" / "": no real fingerprint (an empty log, or the tests' fake database): nothing to key on, so build it each time.
+  const key = fp && fp !== "0" ? `${snap.version}|${fp}|${new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10)}` : "";
+  const hit = GB.__thBoardTrainings;
+  if (key && hit?.key === key) return hit.data;
+  const data = buildBoardTrainings(snap);
+  if (key) {
+    GB.__thBoardTrainings = { key, data };
+    data.catch(() => { if (GB.__thBoardTrainings?.data === data) GB.__thBoardTrainings = null; });
+  }
+  return data;
+}
+
+async function buildBoardTrainings(snap: Snap): Promise<BoardTrainings> {
   const { board, aedBoard } = await boardsNow(snap, true);
   const live = (c: CardView) => !c.mergedInto && !c.deleted && !c.lost && !isCustomerCard(c.kind);
   const list = [...board.cards.values()].filter(live).map((c) => boardTraining(c, "training", board.cards)).filter((t): t is BoardTraining => t !== null);

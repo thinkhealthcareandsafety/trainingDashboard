@@ -29,23 +29,60 @@ const istDate = (iso: string) => (Number.isNaN(Date.parse(iso)) ? iso.slice(0, 1
 const marksCol = async () => (await db()).collection<MarkDoc>("accountsInvoices");
 const financeCol = async () => (await db()).collection<FinanceDoc>("accountsFinance");
 
-/** Invoice ids whose every line is a training / service item. */
+/** Invoice ids whose every line is a training / service item (among `ids`). */
 async function serviceInvoices(ids: Set<string>): Promise<Set<string>> {
   try {
-    const { copyTable } = await import("./analytics/source");
-    const { itemSets } = await import("./zoho");
-    // Only the invoice lines (not the whole Analytics copy), with the item list at the same time.
-    const [invoiceItems, zDoc] = await Promise.all([copyTable("invoiceItems"), kvDoc<{ items?: ZItem[] }>("zoho_items")]);
-    const training = itemSets(zDoc?.items ?? []).training;
-    const lines = new Map<string, string[]>();
-    for (const r of (invoiceItems ?? []) as Record<string, string>[]) {
-      const id = String(r["Invoice ID"] ?? "");
-      if (ids.has(id)) lines.set(id, [...(lines.get(id) ?? []), String(r["Product ID"] ?? "")]);
-    }
-    return new Set([...lines].filter(([, p]) => p.length && p.every((x) => training.has(x))).map(([id]) => id));
+    const all = await allServiceInvoices();
+    return new Set([...ids].filter((id) => all.has(id)));
   } catch {
     return new Set(); // no Analytics copy yet: everything counts as goods
   }
+}
+
+/*
+ * Which invoices are service-only, worked out once per Analytics refresh and item list (4 Dec: a fresh server read the
+ * Analytics invoice lines, ~0.2 MB zipped, and the item list, ~250 KB, from the slowed database just for this). The first
+ * server to work it out saves the answer (a list of invoice ids) in `packs` under that version; others read just that.
+ */
+type ServicePack = { _id: string; key: string; ids: string[]; at: string };
+const SERVICE_PACK = "accountsServiceIds";
+const GS = globalThis as unknown as { __thServiceIds?: { key: string; ids: Set<string> } | null };
+
+/** A kv document's hash, worked out by Mongo (a few bytes); "" where it can't (tests). */
+async function kvHash(id: string): Promise<string> {
+  const [r] = await (await db()).collection<{ _id: string }>("kv").aggregate<{ h: unknown }>([{ $match: { _id: id } }, { $project: { _id: 0, h: { $toHashedIndexKey: "$$ROOT" } } }]).toArray().catch(() => [] as { h: unknown }[]);
+  return r ? String(r.h) : "";
+}
+
+async function allServiceInvoices(): Promise<Set<string>> {
+  const { copyTable, dataState } = await import("./analytics/source");
+  const [state, itemsHash] = await Promise.all([dataState(), kvHash("zoho_items")]);
+  const key = state.refreshedAt && itemsHash ? `${state.refreshedAt}|${itemsHash}` : "";
+  if (key && GS.__thServiceIds?.key === key) return GS.__thServiceIds.ids;
+  const packs = (await db()).collection<ServicePack>("packs");
+  if (key) {
+    const saved = await packs.findOne({ _id: SERVICE_PACK, key }).catch(() => null);
+    if (saved?.key === key && Array.isArray(saved.ids)) {
+      GS.__thServiceIds = { key, ids: new Set(saved.ids) };
+      return GS.__thServiceIds.ids;
+    }
+  }
+  const { itemSets } = await import("./zoho");
+  // Only the invoice lines (not the whole Analytics copy), with the item list at the same time.
+  const [invoiceItems, zDoc] = await Promise.all([copyTable("invoiceItems"), kvDoc<{ items?: ZItem[] }>("zoho_items")]);
+  const training = itemSets(zDoc?.items ?? []).training;
+  const lines = new Map<string, string[]>();
+  for (const r of (invoiceItems ?? []) as Record<string, string>[]) {
+    const id = String(r["Invoice ID"] ?? "");
+    if (id) lines.set(id, [...(lines.get(id) ?? []), String(r["Product ID"] ?? "")]);
+  }
+  const ids = new Set([...lines].filter(([, p]) => p.length && p.every((x) => training.has(x))).map(([id]) => id));
+  if (key) {
+    GS.__thServiceIds = { key, ids };
+    await packs.replaceOne({ _id: SERVICE_PACK }, { key, ids: [...ids], at: new Date().toISOString() }, { upsert: true })
+      .catch((e) => console.warn(`[accounts] service ids not saved (${e instanceof Error ? e.message : e})`));
+  }
+  return ids;
 }
 
 /**

@@ -1,4 +1,4 @@
-import { isWarmCall, warmUp } from "@/lib/warm";
+import { ROUTE_PIECES, isWarmCall, warmUp } from "@/lib/warm";
 import { signedInMember, unauthorized } from "@/lib/auth";
 import { withBump } from "@/lib/changes";
 import { deletedIds, forgetZohoDoc, goneInZoho } from "@/lib/writeThrough";
@@ -226,7 +226,7 @@ const options = Object.fromEntries(Object.entries(QUOTE_FIELDS).filter(([, f]) =
 type CF = { api_name?: string; value?: unknown };
 
 export async function GET(request: Request) {
-  if (isWarmCall(request)) return Response.json(await warmUp()); // keep-warm (warm.ts): before sign-in
+  if (isWarmCall(request)) return Response.json(await warmUp(ROUTE_PIECES["quotations"])); // keep-warm (warm.ts): before sign-in
   const me = await signedInMember(request);
   if (!me) return unauthorized();
   const q = new URL(request.url).searchParams;

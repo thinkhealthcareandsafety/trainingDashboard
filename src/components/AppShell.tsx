@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { ZOHO_SYNCED, useStore } from "@/lib/store";
+import { IDLE_AFTER_MS, idleFor, watchInput } from "@/lib/live";
 import { useSession } from "@/lib/session";
 import { loadAccountTheme, pickTheme } from "@/lib/accountTheme";
 import { MembersScreen } from "./followups/MembersScreen";
@@ -159,7 +160,7 @@ function dayTime(t: string | number, now: Date): string {
 }
 
 /**
- * One per page (signed in): asks the server every 2 minutes (and when the tab comes back) — the server runs the hourly
+ * One per page (signed in): asks the server every minute (every 5 when the tab is idle) (and when the tab comes back) — the server runs the hourly
  * sync right then if it's due — and tells the pages to reload their Zoho data whenever a sync has finished.
  */
 function useZohoSync(active: boolean) {
@@ -193,12 +194,22 @@ function useZohoSync(active: boolean) {
     void afterPage().then(() => { if (!stop) beat(); });
     // live sync (owner, 12 Nov): the server runs one when due, paced to the daily limit. Only from a tab that's being looked
     // at (30 Nov: server time) — a hidden tab asks again the moment it's shown.
-    const t = setInterval(() => { if (document.visibilityState === "visible") beat(); }, 60_000);
-    const onVisible = () => { if (document.visibilityState === "visible") beat(); };
+    // A tab nobody has used for 2 minutes asks every 5 minutes instead (4 Dec: Vercel CPU); using it asks at once.
+    let beatAt = Date.now();
+    const tick = () => {
+      if (document.visibilityState !== "visible") return;
+      if (idleFor() >= IDLE_AFTER_MS && Date.now() - beatAt < 5 * 60_000) return;
+      beatAt = Date.now();
+      beat();
+    };
+    const t = setInterval(tick, 60_000);
+    const unhook = watchInput(() => { beatAt = Date.now(); beat(); });
+    const onVisible = () => { if (document.visibilityState === "visible") { beatAt = Date.now(); beat(); } };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       stop = true;
       clearInterval(t);
+      unhook();
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [active, beat]);

@@ -30,19 +30,39 @@ const hash = (key: string) => createHash("sha256").update(`dsc-signer:${key}`).d
 export async function pairSigner(by: string): Promise<{ key: string }> {
   const key = randomBytes(32).toString("base64url");
   await (await signers()).replaceOne({ _id: ONE }, { keyHash: hash(key), pairedBy: by, pairedAt: new Date().toISOString() }, { upsert: true });
+  kept = null;
   return { key };
 }
 
-/** The signer PC, if `key` is its key; notes it was seen (at most every 20 s, to keep writes down). */
+/*
+ * The signer asks every 10 s, day and night (60 s at night), so each ask must cost next to nothing (4 Dec: it was most of
+ * /api/invoice-converter's CPU, ~3,400 asks in 12 h, 3-4 database reads each). Its record is kept here for a minute (a key
+ * that doesn't match reads it again, so a newly connected PC works at once), and "seen" is written at most every 30 s.
+ */
+const KEEP_SIGNER_MS = 60_000, SEEN_EVERY_MS = 30_000;
+let kept: { doc: SignerDoc; at: number } | null = null;
+async function signerDoc(fresh: boolean): Promise<SignerDoc | null> {
+  if (!fresh && kept && Date.now() - kept.at < KEEP_SIGNER_MS) return kept.doc;
+  const doc = await (await signers()).findOne({ _id: ONE });
+  kept = doc ? { doc, at: Date.now() } : null;
+  return doc;
+}
+const keyMatches = (s: SignerDoc, key: string) => {
+  const a = Buffer.from(s.keyHash, "hex"), b = Buffer.from(hash(key), "hex");
+  return a.length === b.length && timingSafeEqual(a, b);
+};
+
+/** The signer PC, if `key` is its key; notes it was seen (at most every 30 s, to keep writes down). */
 export async function signerByKey(key: string | null, certificate?: string): Promise<boolean> {
   if (!key || key.length < 20 || key.length > 100) return false;
-  const s = await (await signers()).findOne({ _id: ONE });
-  if (!s) return false;
-  const a = Buffer.from(s.keyHash, "hex"), b = Buffer.from(hash(key), "hex");
-  if (a.length !== b.length || !timingSafeEqual(a, b)) return false;
+  let s = await signerDoc(false);
+  if (s && !keyMatches(s, key)) s = await signerDoc(true);
+  if (!s || !keyMatches(s, key)) return false;
   const now = Date.now();
-  if (!s.seenAt || now - Date.parse(s.seenAt) > 20_000 || (certificate && certificate !== s.certificate)) {
-    await (await signers()).updateOne({ _id: ONE }, { $set: { seenAt: new Date(now).toISOString(), ...(certificate ? { certificate: certificate.slice(0, 80) } : {}) } });
+  if (!s.seenAt || now - Date.parse(s.seenAt) > SEEN_EVERY_MS || (certificate && certificate !== s.certificate)) {
+    const set = { seenAt: new Date(now).toISOString(), ...(certificate ? { certificate: certificate.slice(0, 80) } : {}) };
+    await (await signers()).updateOne({ _id: ONE }, { $set: set });
+    if (kept) kept.doc = { ...kept.doc, ...set };
   }
   return true;
 }
@@ -57,15 +77,21 @@ export async function signerState(): Promise<SignerState> {
 const bytesOf = (p: JobDoc["pdf"]): Uint8Array | null => (!p ? null : p instanceof Uint8Array ? p : p.buffer instanceof Uint8Array ? p.buffer : null);
 
 /** Old jobs: waiting over 30 min, or picked up and not back in 5 min, fail (their PDFs dropped). */
-async function expire(now = Date.now()) {
+type OpenJob = Omit<JobDoc, "pdf">;
+const openJobs = async (): Promise<OpenJob[]> => (await (await jobs()).find({ status: { $in: ["waiting", "signing"] } }, { projection: { pdf: 0 } }).toArray())
+  .filter((j) => j.status === "waiting" || j.status === "signing");
+/** Fails the old ones among `open` (read now when not given); returns the ones still open. */
+async function expire(now = Date.now(), open?: OpenJob[]): Promise<OpenJob[]> {
   const col = await jobs();
-  for (const j of await col.find({ status: { $in: ["waiting", "signing"] } }, { projection: { pdf: 0 } }).toArray()) {
+  const still: OpenJob[] = [];
+  for (const j of open ?? await openJobs()) {
     if (j.status === "waiting" && now - Date.parse(j.at) > WAIT_MS) {
       await col.updateOne({ _id: j._id, status: "waiting" }, { $set: { status: "failed", error: "The signer PC didn't pick it up in 30 minutes. Is it on, with the token in?", doneAt: new Date(now).toISOString() }, $unset: { pdf: "" } });
     } else if (j.status === "signing" && j.claimedAt && now - Date.parse(j.claimedAt) > SIGNING_MS) {
       await col.updateOne({ _id: j._id, status: "signing" }, { $set: { status: "failed", error: "The signer PC started but didn't finish. Try again.", doneAt: new Date(now).toISOString() }, $unset: { pdf: "" } });
-    }
+    } else still.push(j);
   }
+  return still;
 }
 
 /** Queues one invoice's merged PDF to be signed (the same invoice already waiting = that job). */
@@ -85,10 +111,10 @@ export async function queueJob(job: { invoiceId: string; number: string; title: 
 
 /** For the signer PC: the oldest waiting job, now marked as being signed, with its PDF; null = nothing to do. */
 export async function nextJob(): Promise<{ id: string; spot: Spot; reason: string; bytes: Uint8Array } | null> {
-  await expire();
+  // One read when nothing is waiting (the usual answer): the open jobs, old ones failed from that same list.
+  const open = await expire(Date.now(), await openJobs());
   const col = await jobs();
-  const waiting = (await col.find({ status: "waiting" }, { projection: { pdf: 0 } }).sort({ at: 1 }).limit(5).toArray())
-    .filter((j) => j.status === "waiting").sort((a, b) => a.at.localeCompare(b.at));
+  const waiting = open.filter((j) => j.status === "waiting").sort((a, b) => a.at.localeCompare(b.at)).slice(0, 5);
   for (const j of waiting) {
     const r = await col.updateOne({ _id: j._id, status: "waiting" }, { $set: { status: "signing", claimedAt: new Date().toISOString() } });
     if (!r.modifiedCount) continue; // taken meanwhile

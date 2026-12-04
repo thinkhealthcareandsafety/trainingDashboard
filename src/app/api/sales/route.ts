@@ -1,4 +1,4 @@
-import { isWarmCall, warmUp } from "@/lib/warm";
+import { ROUTE_PIECES, isWarmCall, warmUp } from "@/lib/warm";
 import { signedInMember, unauthorized } from "@/lib/auth";
 import { boardsFor } from "@/lib/roles";
 import { zohoConfigured } from "@/lib/zoho";
@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
  *   GET ?doc=<kind>:<id>  — one document's lines, totals and ship-to, for the card's popup (Zoho once, then kept)
  */
 export async function GET(request: Request) {
-  if (isWarmCall(request)) return Response.json(await warmUp()); // keep-warm (warm.ts): before sign-in
+  if (isWarmCall(request)) return Response.json(await warmUp(ROUTE_PIECES["sales"])); // keep-warm (warm.ts): before sign-in
   const me = await signedInMember(request);
   if (!me) return unauthorized();
   if (!boardsFor(me).some((b) => b === "sales" || b === "fire")) return Response.json({ error: "The Sales board isn't on your boards" }, { status: 403 });

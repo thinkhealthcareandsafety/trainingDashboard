@@ -32,7 +32,11 @@ Sales cheaper (its cost: salesDocs pack 4.5 s + Analytics item tables 7 s / 676 
 workflow went live at 09:48). **Sales fix (pushed `8d40cee`, live 10:28; measured: a server without the board 2.4–3.2 s, with it 0.1–0.3 s):** `salesData` saves the finished board zipped in `packs`
 `_id: "salesBoard"` with its version `key` (1,672 KB JSON → 208 KB); a server without it reads that one document
 (~2–2.5 s at ~95 KB/s) instead of building (8.4–8.8 s, measured cold 3 times). Older key → ignored, built as before.
-Don't poll the GitHub API anonymously: 60 calls an hour, used up at 10:20 (use the
+**GitHub schedules barely run for this repo:** keep-warm had 0 scheduled runs by 10:31 (live since 09:48); Zoho sync
+(`32,50 3-13 * * 1-6`, 22 a day) has run about once a day for weeks, at odd times (e.g. 21:52, 22:41 UTC). So the
+5-minute keep-warm will rarely fire; only the after-deploy run is reliable. Suggested: a Windows scheduled task on the
+office mini PC (always on, in India) that runs the same curl every 5 minutes in working hours, with CRON_SECRET kept on
+that PC; **owner said no need (4 Dec)**, so leave keep-warm as it is. Don't poll the GitHub API anonymously: 60 calls an hour, used up at 10:20 (use the
 signed-in browser).
 
 1. **Keep-warm** (`src/lib/warm.ts`, `.github/workflows/keep-warm.yml`): GitHub calls 7 heavy routes (store, sales,
@@ -50,6 +54,24 @@ signed-in browser).
 4. Still next: read the byte meter for a full day (from 5 Dec), then remove it (session 46 point 5).
 
 ---
+
+### Session 47b (4 Dec, afternoon): Vercel CPU + Accounts (not pushed yet)
+**Vercel CPU, measured (Usage + project Observability, read-only):** 1 h 51 min since 27 Nov; ~17–22 min per working day
+→ ~5–8 h/month against the free **4 h**. Observability, last 12 h (4:04 am–4:04 pm IST): trainings 263 calls 60 s
+(228 ms each) · invoice-converter 3.4K 60 s (the DSC signer's 10 s poll, 24/7) · zoho/sync 441 52 s · changes 4K 52 s ·
+store 597 46 s · quotations 205 41 s (200 ms each) · zoho/meta 130 31 s (warm-ups) · rest ~80 s. ≈ 11 min per working
+day ≈ 4.9 h/month. Target ≤ 6.5 min/day (180 min/month).
+Done (512 tests, tsc, `next build` pass):
+1. `boardTrainings` memo per server on snapshot version + cardEvents fingerprint + IST day (fulfilServer.ts).
+2. DSC signer poll: signer record kept 60 s (`kept`, cleared on re-pair; a wrong key re-reads), seen written every 30 s,
+   `nextJob` = one read of open jobs, expiry from that list (dscJobs.ts).
+3. `watchChanges` (live.ts): staff tab idle 2 min → every 20 s; any input → check at once (`watchInput`, `idleFor`,
+   `liveCheckDue`); not for faster pages / portal. Sidebar heartbeat (AppShell `useZohoSync`): idle → every 5 min.
+4. `warmUp(ROUTE_PIECES[route])`: each route warms only its own pieces (warm.ts).
+5. Accounts: service-only invoice ids saved in `packs` `_id: "accountsServiceIds"` keyed on `za_state.refreshedAt` +
+   zoho_items hash; per-server memo (accounts.ts `allServiceInvoices`).
+On paper 11 → ~8 min/day. **After push:** next day re-read Observability (12 h) route by route; then look at quotations
+(200 ms/call), zoho/sync's own CPU, store's 2.4 MB stringify.
 
 ## Earlier: session 46, Fri 4 Dec 2026
 

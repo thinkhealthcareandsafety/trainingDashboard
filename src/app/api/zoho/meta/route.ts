@@ -1,4 +1,4 @@
-import { isWarmCall, warmUp } from "@/lib/warm";
+import { ROUTE_PIECES, isWarmCall, warmUp } from "@/lib/warm";
 import { memberIdOf, unauthorized } from "@/lib/auth";
 import { zohoConfigured } from "@/lib/zoho";
 import { metaLite } from "@/lib/zohoSync";
@@ -10,7 +10,7 @@ const SAMPLE_TEAM = ["Sumit Shah", "Ashish Dalal", "Baiju Stephen"];
 
 // Team members and customer names (pickers), from the Zoho copy in MongoDB.
 export async function GET(request: Request) {
-  if (isWarmCall(request)) return Response.json(await warmUp()); // keep-warm (warm.ts): before sign-in
+  if (isWarmCall(request)) return Response.json(await warmUp(ROUTE_PIECES["zoho/meta"])); // keep-warm (warm.ts): before sign-in
   if (!memberIdOf(request)) return unauthorized();
   if (!zohoConfigured()) return Response.json({ source: "mock", team: SAMPLE_TEAM, customers: [] });
   try {

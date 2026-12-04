@@ -18,6 +18,35 @@ const ZOHO_SYNCED = "th:zoho-synced";
 export const TEAM_CHANGED = "th:team-changed";
 export const WORK_CHANGED = "th:work-changed";
 const EVERY_MS = 5000;
+/*
+ * Idle tabs (4 Dec, Vercel CPU over the free 4 h a month: ~4,000 checks in 12 h, mostly from screens left open): a staff
+ * tab nobody has touched for 2 minutes checks every 20 s; the first touch, key or mouse move checks at once and goes back
+ * to every 5 s. Anyone using the dashboard sees changes exactly as before. Not for faster pages (quiz board) or the portal.
+ */
+export const IDLE_AFTER_MS = 2 * 60_000, IDLE_EVERY_MS = 20_000;
+let lastInput = Date.now();
+let inputHooked = false;
+const onInput: (() => void)[] = [];
+/** Whether a timed check runs now: always while the tab is in use; every IDLE_EVERY_MS once idle (idle-aware watchers only). */
+export function liveCheckDue(idleMs: number, sinceCheckMs: number, idleAware: boolean): boolean {
+  return !idleAware || idleMs < IDLE_AFTER_MS || sinceCheckMs >= IDLE_EVERY_MS;
+}
+/** When the person last used this tab (shared by the live watcher and the sidebar's sync heartbeat). */
+export function idleFor(now = Date.now()): number { return now - lastInput; }
+/** Starts watching for use of the tab (once); `wake` runs when someone comes back after being idle. */
+export function watchInput(wake?: () => void): () => void {
+  if (wake) onInput.push(wake);
+  if (!inputHooked && typeof window !== "undefined") {
+    inputHooked = true;
+    const used = () => {
+      const wasIdle = idleFor() >= IDLE_AFTER_MS;
+      lastInput = Date.now();
+      if (wasIdle) for (const f of [...onInput]) f();
+    };
+    for (const ev of ["pointerdown", "pointermove", "keydown", "wheel", "touchstart", "scroll"]) window.addEventListener(ev, used, { passive: true, capture: true });
+  }
+  return () => { const i = wake ? onInput.indexOf(wake) : -1; if (i >= 0) onInput.splice(i, 1); };
+}
 
 type Versions = { team: number; work: number; zoho: string };
 
@@ -27,9 +56,13 @@ export function watchChanges(url = "/api/changes", everyMs = EVERY_MS): () => vo
   let last: Versions | null = null;
   let stopped = false;
   let busy = false;
-  const check = async () => {
+  let checkedAt = 0;
+  const idleAware = url === "/api/changes" && everyMs === EVERY_MS;
+  const check = async (force = false) => {
     if (busy || stopped || document.visibilityState !== "visible") return;
+    if (!force && !liveCheckDue(idleFor(), Date.now() - checkedAt, idleAware)) return;
     busy = true;
+    checkedAt = Date.now();
     try {
       const r = await fetch(url, { cache: "no-store" });
       if (!r.ok) return;
@@ -46,14 +79,16 @@ export function watchChanges(url = "/api/changes", everyMs = EVERY_MS): () => vo
       busy = false;
     }
   };
-  check();
-  const t = setInterval(check, everyMs);
-  const onShow = () => { if (document.visibilityState === "visible") check(); };
+  check(true);
+  const t = setInterval(() => check(), everyMs);
+  const unhook = idleAware ? watchInput(() => check(true)) : () => {};
+  const onShow = () => { if (document.visibilityState === "visible") check(true); };
   document.addEventListener("visibilitychange", onShow);
   window.addEventListener("focus", onShow);
   return () => {
     stopped = true;
     clearInterval(t);
+    unhook();
     document.removeEventListener("visibilitychange", onShow);
     window.removeEventListener("focus", onShow);
   };

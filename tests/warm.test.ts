@@ -3,7 +3,7 @@ import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { db } from "@/lib/db";
 import { resetFakeDb } from "./fakes/db";
-import { isWarmCall, resetWarm, warmUp } from "@/lib/warm";
+import { ROUTE_PIECES, isWarmCall, resetWarm, warmUp } from "@/lib/warm";
 import { metaLite } from "@/lib/zohoSync";
 
 const SECRET = "test-secret-not-real";
@@ -31,18 +31,31 @@ test("only ?warm=1 with the scheduler's secret is a warm call", () => {
   assert.equal(isWarmCall(call("http://x/api/store?warm=1", "Bearer undefined")), false);
 });
 
-test("the first warm call loads the copies; the next answers at once, without reading", async () => {
-  const first = await warmUp();
+test("the first warm call loads the route's copies; the next answers at once, without reading", async () => {
+  const first = await warmUp(ROUTE_PIECES["invoice-converter"]);
   assert.equal(first.warm, "loaded");
+  assert.deepEqual(Object.keys(first.parts ?? {}).sort(), ["customers", "invoiceExtras", "sales"]);
   for (const [name, v] of Object.entries(first.parts ?? {})) assert.equal(typeof v, "number", `${name}: ${v}`);
-  const second = await warmUp();
+  const second = await warmUp(ROUTE_PIECES["invoice-converter"]);
   assert.equal(second.warm, "already");
   assert.equal(second.parts, undefined);
 });
 
-test("two warm calls at once share one load", async () => {
-  const [a, b] = await Promise.all([warmUp(), warmUp()]);
-  assert.deepEqual([a.warm, b.warm].sort(), ["joined", "loaded"]);
+test("a route sharing a server loads only the pieces that server doesn't have yet", async () => {
+  await warmUp(ROUTE_PIECES.sales);
+  const q = await warmUp(ROUTE_PIECES.quotations);
+  assert.deepEqual(Object.keys(q.parts ?? {}).sort(), ["customers", "items"]);
+});
+
+test("two warm calls at once share one load of each piece", async () => {
+  const [a, b] = await Promise.all([warmUp(ROUTE_PIECES.store), warmUp(ROUTE_PIECES.store)]);
+  assert.equal(typeof a.parts?.board, "number");
+  assert.equal(a.parts?.board, b.parts?.board);
+});
+
+test("every warmed route names only known pieces, and Accounts warms its own board", () => {
+  assert.deepEqual(Object.keys(ROUTE_PIECES).sort(), ["accounts", "invoice-converter", "logistics-po", "quotations", "sales", "store", "zoho/meta"]);
+  assert.deepEqual([...ROUTE_PIECES.accounts], ["accounts"]);
 });
 
 test("pickers: team and customer names, unique and sorted, blanks dropped", async () => {

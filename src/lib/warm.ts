@@ -1,15 +1,14 @@
 import "server-only";
 import { COLLECTIONS } from "./db";
 import { kvDoc, readAll, readChanged } from "./cachedRead";
-import { getSnapshot } from "./zohoSync";
 import { keptSalesDocs, salesData } from "./salesSync";
 
 /*
  * Keep-warm (4 Dec, owner OK'd): the first open on a server Vercel just started took 25–35 s, because that server had no
  * kept copies yet (cachedRead.ts). GitHub Actions (.github/workflows/keep-warm.yml) calls the heavy routes with `?warm=1`
- * every 5 minutes in working hours and right after each deploy. A server that already warmed answers at once without
- * touching the database; a fresh one loads the shared copies, so the first person doesn't wait for them. Mongo only —
- * never a Zoho call. Each heavy route checks this itself because Vercel may run routes as separate functions.
+ * after each deploy (and on a schedule GitHub rarely runs). Each route warms only the copies it uses (4 Dec: loading
+ * everything on all 7 servers cost CPU on the free plan's 4 h a month); a piece this server has already loaded is not
+ * loaded again, so a repeat call answers at once without touching the database. Mongo only — never a Zoho call.
  */
 
 /** A scheduler's warm-up call: `?warm=1` with "Authorization: Bearer $CRON_SECRET". Without CRON_SECRET set, never. */
@@ -20,47 +19,56 @@ export function isWarmCall(request: Request): boolean {
   return request.headers.get("authorization") === `Bearer ${secret}`;
 }
 
-export type WarmResult = { warm: "already" | "loaded" | "joined"; ms: number; parts?: Record<string, number | string>; at?: string };
+const PIECES = {
+  board: () => Promise.all(COLLECTIONS.map((c) => readAll(c))),
+  sales: () => Promise.all([salesData(), keptSalesDocs()]),
+  customers: () => readAll("zohoCustomers"),
+  items: () => kvDoc("zoho_items"),
+  invoiceExtras: () => readChanged("invoiceExtras"),
+  sureship: () => kvDoc("sureship_ships"),
+  accounts: async () => (await import("./accounts")).accountsBoard(),
+} satisfies Record<string, () => Promise<unknown>>;
+export type Piece = keyof typeof PIECES;
 
-const G = globalThis as unknown as { __thWarm?: { at: string; parts: Record<string, number | string> } | null; __thWarming?: Promise<Record<string, number | string>> | null };
+/** What each warmed route uses (its GET's reads). */
+export const ROUTE_PIECES = {
+  store: ["board"],
+  sales: ["sales"],
+  "invoice-converter": ["sales", "customers", "invoiceExtras"],
+  "logistics-po": ["sales", "items", "sureship"],
+  quotations: ["customers", "items", "sales"],
+  "zoho/meta": ["customers"],
+  accounts: ["accounts"],
+} as const satisfies Record<string, readonly Piece[]>;
 
-/** The copies the heavy pages share (board, Zoho copy, Sales copy, converter, logistics), loaded side by side. */
-const PIECES: [string, () => Promise<unknown>][] = [
-  ...COLLECTIONS.map((c): [string, () => Promise<unknown>] => [c, () => readAll(c)]),
-  ["zohoSnapshot", () => getSnapshot()],
-  ["sales", () => Promise.all([salesData(), keptSalesDocs()])],
-  ["invoiceExtras", () => readChanged("invoiceExtras")],
-  ["sureship", () => kvDoc("sureship_ships")],
-  ["piTrainingDates", () => readAll("piTrainingDates")],
-];
+export type WarmResult = { warm: "already" | "loaded"; ms: number; parts?: Record<string, number | string> };
 
-async function loadAll(): Promise<Record<string, number | string>> {
-  const parts: Record<string, number | string> = {};
-  await Promise.all(PIECES.map(async ([name, load]) => {
-    const t = Date.now();
-    try {
-      await load();
-      parts[name] = Date.now() - t;
-    } catch (e) {
-      parts[name] = `failed after ${Date.now() - t} ms: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200);
-    }
-  }));
-  return parts;
-}
+const G = globalThis as unknown as { __thWarmed?: Set<string>; __thWarming?: Map<string, Promise<number | string>> };
+const warmed = () => (G.__thWarmed ??= new Set());
+const warming = () => (G.__thWarming ??= new Map());
 
-/** Loads this server's copies once; later calls answer "already" with no database reads at all. */
-export async function warmUp(): Promise<WarmResult> {
+/** One piece, once per server at a time; remembered only when it loaded (a failure is tried again next call). */
+function loadPiece(name: Piece): Promise<number | string> {
+  const going = warming().get(name);
+  if (going) return going;
   const t = Date.now();
-  if (G.__thWarm) return { warm: "already", ms: Date.now() - t, at: G.__thWarm.at };
-  const joining = !!G.__thWarming;
-  G.__thWarming ??= loadAll().then((parts) => {
-    // A piece that failed is tried again on the next call.
-    if (Object.values(parts).every((v) => typeof v === "number")) G.__thWarm = { at: new Date().toISOString(), parts };
-    return parts;
-  }).finally(() => (G.__thWarming = null));
-  const parts = await G.__thWarming;
-  return { warm: joining ? "joined" : "loaded", ms: Date.now() - t, parts };
+  const p = PIECES[name]().then(
+    () => { warmed().add(name); return Date.now() - t; },
+    (e) => `failed after ${Date.now() - t} ms: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200),
+  ).finally(() => warming().delete(name));
+  warming().set(name, p);
+  return p;
 }
 
-/** Tests only: forget that this server warmed. */
-export const resetWarm = () => { G.__thWarm = null; G.__thWarming = null; };
+/** Loads the pieces this server doesn't have yet; "already" (no database reads) when it has them all. */
+export async function warmUp(pieces: readonly Piece[]): Promise<WarmResult> {
+  const t = Date.now();
+  const missing = pieces.filter((p) => !warmed().has(p));
+  if (!missing.length) return { warm: "already", ms: Date.now() - t };
+  const parts: Record<string, number | string> = {};
+  await Promise.all(missing.map(async (p) => { parts[p] = await loadPiece(p); }));
+  return { warm: "loaded", ms: Date.now() - t, parts };
+}
+
+/** Tests only: forget what this server warmed. */
+export const resetWarm = () => { G.__thWarmed = new Set(); G.__thWarming = new Map(); };
