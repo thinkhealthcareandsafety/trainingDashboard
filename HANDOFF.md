@@ -82,7 +82,11 @@ warm-up also saves it. Checked live: warm log `trainings: loaded 342 ms`; Traini
 "dashboard testing"): pattern reading got the date, a buyer GST, Covid test Kit 1 × 295, total 309.76, "30 days"; quote
 picked, Make PI → Performa-25-1286 with the PO attached, then hidden; that PI is deleted in Zoho now, so its terms /
 price couldn't be re-checked. The last real POs (30 Nov, before the reading existed) read: GST 3/4, total 4/4, terms 4/4.
-**Zia "5% more" test (4 Dec, not pushed yet):** sent the page's own `POST {zia}` (flow) for a made-up 2-line quote on
+**PO number on an existing PI (4 Dec, owner OK'd a no-change write):** `POST {action:"piPo"}` on Performa-25-1281
+(VICEROY, open, not invoiced) with its own value "Verbal" → 200; Zoho re-read: field "Verbal", status open, total and
+finance fields unchanged, only last_modified 17:05 IST. So `setPiPo` works on an older confirmed PI too (and on a new one:
+today's TEST-FIN-001 PI had `poAttached`). Not tried: a PI whose invoice is approved (setPoForPi rewrites the invoices).
+**Zia "5% more" test (4 Dec, pushed `7d573a0`):** sent the page's own `POST {zia}` (flow) for a made-up 2-line quote on
 "dashboard testing" (number Quotation-24-002915; nothing emailed). Zia answered in 3 s, but PRICES were `1 | 2 | 354.63`
 and `1 | 1 | 4200.00`: wrong sum (295 + 5% = 309.75) and both numbered 1, so the table showed item 1 at ₹4,200 (total
 ₹9,424). Fixed in `quoteEmails.ts`: `ziaPricesByItem` (numbers only when each is a different item, else in order when one
