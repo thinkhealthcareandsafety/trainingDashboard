@@ -55,7 +55,13 @@ signed-in browser).
 
 ---
 
-### Session 47b (4 Dec, afternoon): Vercel CPU + Accounts (not pushed yet)
+### Session 47b (4 Dec, afternoon): Vercel CPU + Accounts (pushed `7dee2dc`, live 10:44 UTC)
+Live check: warm-up per route now 3.4–8.1 s each (was ~20 s each, everything): accounts 3.4, meta 3.8, store 6.2,
+converter 7.5, quotations 7.5, sales 8.1, logistics 8.1. Accounts first open **1.1 s**. Trainings 0.1–0.2 s once a
+server has it (was ~230 ms CPU every call); 11 s on a fresh server (not warmed: not in ROUTE_PIECES). Converter 8.2 s /
+logistics 9.8 s on first open two minutes after their warm-up ≈ their own warm load, so those requests reached other
+servers (the same routing question as before); 1.2 s / 0.0 s after. Logistics' list also reads Analytics
+`salesOrderItems` (`copyTable`), not in its pieces yet.
 **Vercel CPU, measured (Usage + project Observability, read-only):** 1 h 51 min since 27 Nov; ~17–22 min per working day
 → ~5–8 h/month against the free **4 h**. Observability, last 12 h (4:04 am–4:04 pm IST): trainings 263 calls 60 s
 (228 ms each) · invoice-converter 3.4K 60 s (the DSC signer's 10 s poll, 24/7) · zoho/sync 441 52 s · changes 4K 52 s ·
