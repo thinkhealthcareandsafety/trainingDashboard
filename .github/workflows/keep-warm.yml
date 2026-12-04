@@ -11,17 +11,18 @@ on:
   schedule:
     # UTC. 03:00–14:55 UTC = 8:30 am–8:25 pm IST, Mon–Sat. GitHub may start these a few minutes late.
     - cron: "*/5 3-14 * * 1-6"
-  deployment_status: {}
+  # Vercel (this account) reports a finished deploy as a commit status, not a GitHub deployment.
+  status: {}
   workflow_dispatch: {}
-
-concurrency:
-  group: keep-warm
-  cancel-in-progress: true
 
 jobs:
   warm:
-    # After a deploy: only when Vercel says the production deployment is ready.
-    if: github.event_name != 'deployment_status' || (github.event.deployment_status.state == 'success' && startsWith(github.event.deployment.environment, 'Production'))
+    # After a deploy: only when the live project's status says it's done (not the old blocked -xfwl project).
+    if: github.event_name != 'status' || (github.event.state == 'success' && github.event.context == 'Vercel – training-dashboard')
+    # On the job, so a skipped status run (pending, the old project) can't cancel a real one.
+    concurrency:
+      group: keep-warm
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
