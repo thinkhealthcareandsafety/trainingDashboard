@@ -10,6 +10,10 @@ import { getSnapshot } from "@/lib/zohoSync";
 import type { CalendarEntry, CardEvent } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+// A training date saved here sends its PI's Training Date to Zoho after the answer (after()), which may need the Zoho copy
+// and the board first: on a fresh server ~1 min on the slowed free database (4 Dec live test: it was cut off). after() gets
+// the route's own limit, so the same as the sync's.
+export const maxDuration = 300;
 
 type Doc = { id: string } & Record<string, unknown>;
 
