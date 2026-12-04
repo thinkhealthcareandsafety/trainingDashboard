@@ -78,6 +78,11 @@ them yet (the warm piece built only the boards; nobody had opened Logistics); th
 logisticsList:list 19 KB, salesBoard 208 KB, accountsServiceIds 2 KB); second opens 0.1 s. Then pushed `df10015`: the answer
 moved to `src/lib/trainingsAnswer.ts` (`trainingsAnswer(force)`), used by the route and the warm piece, so a deploy's
 warm-up also saves it. Checked live: warm log `trainings: loaded 342 ms`; Trainings first open 0.4 s, then 0.1–0.2 s.
+**Quotations list (not pushed yet):** `src/lib/customerList.ts` keeps the customers sorted per server (per sort), rebuilt
+only when the zohoCustomers docs / histories map / Zoho's deleted span / quotes sent here change; a call just filters
+(bench, 6,000 made-up customers: 33 ms → 0.01 ms, search 0.5 ms). `quoteChecks()` in the route reads deleted quotes and
+the Sales statuses once per call (were 2–3 times each). Same rows and order (tests/customerList.test.ts compares with the
+old code on every sort / search / filter). 519 tests, tsc, build pass. Check next day: quotations ms/call in Observability.
 **Vercel CPU, measured (Usage + project Observability, read-only):** 1 h 51 min since 27 Nov; ~17–22 min per working day
 → ~5–8 h/month against the free **4 h**. Observability, last 12 h (4:04 am–4:04 pm IST): trainings 263 calls 60 s
 (228 ms each) · invoice-converter 3.4K 60 s (the DSC signer's 10 s poll, 24/7) · zoho/sync 441 52 s · changes 4K 52 s ·

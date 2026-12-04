@@ -7,11 +7,12 @@ import { db } from "@/lib/db";
 import { canQuote, canSee, isAdmin, isShikha } from "@/lib/roles";
 import { readAll, kvDoc } from "@/lib/cachedRead";
 import { copyTable, copyTables } from "@/lib/analytics/source";
-import { day, demandByItem, money, nameKey, onHandByItem } from "@/lib/analytics/build";
+import { day, demandByItem, money, onHandByItem } from "@/lib/analytics/build";
 import { type ZItem, brochureIdOf, estimatePdf, itemGst, itemImage, itemSets, zohoGet } from "@/lib/zoho";
 import { GSTIN_RE, fromGstin } from "@/lib/gstin";
 import { CUSTOMER_FIELDS, EMAIL_MAX_BYTES, INDIA_STATES, type NewCustomer, QUOTE_FIELDS, QUOTE_SCOPES, type QuoteDetails, type QuoteLine, addContactPerson, upsertCoordinator, brochurePdf, removeBrochure, connectQuotes, editItem, uploadBrochure, uploadPicture, createCustomer, createQuote, emailQuote, quotesInfo, updateQuote, booksApi } from "@/lib/quotations";
 import type { ZohoLead } from "@/lib/types";
+import { type History, type Last, customerList, lastQuote } from "@/lib/customerList";
 import { makeCustomer } from "@/lib/newCustomer";
 import { findDraft, saveDraft } from "@/lib/zohoMail";
 import { type QuoteEmailInput, ZIA_MAILBOX, isTeamEmail, mergeCc, ziaBrief, ziaPrompt } from "@/lib/quoteEmails";
@@ -75,20 +76,16 @@ async function emailedBy(me: { id: string; name: string }): Promise<Set<string>>
   return new Set([...logged, ...made].map(String));
 }
 
-type Last = { id?: string; date: string; number: string; amount: number; status: string };
-type History = { quote?: Last; invoice?: string };
 let history: { key: string; map: Map<string, History> } | null = null;
 
 /**
  * Each customer's last quote and last invoice, from the Reports copy (rebuilt when the copy changes). Quotes Zoho has
  * deleted since are skipped (owner, 13 Nov), so the customer shows their previous one, or none.
  */
-async function histories(): Promise<Map<string, History>> {
+async function histories(known?: Promise<QuoteChecks>): Promise<Map<string, History>> {
   // Only the two tables it reads, not the whole copy (3 Dec: 0.3 MB instead of 2.3 MB on each new server).
-  const [quotes, invoices] = await Promise.all([copyTable("quotes"), copyTable("invoices")]);
+  const [quotes, invoices, { deleted, inZoho }] = await Promise.all([copyTable("quotes"), copyTable("invoices"), known ?? quoteChecks()]);
   const t = { quotes, invoices };
-  const deleted = await deletedIds("estimates");
-  const inZoho = await stillInZoho();
   const key = `${t.quotes?.length ?? 0}|${t.invoices?.length ?? 0}|${t.quotes?.[0]?.["Quote ID"] ?? ""}|${deleted.size}|${quoteStatus?.v ?? ""}`;
   if (history?.key === key) return history.map;
   const map = new Map<string, History>();
@@ -110,11 +107,10 @@ async function histories(): Promise<Map<string, History>> {
 }
 
 /** Quotations sent from here lately — newer than the Reports copy, so they count for "quoted lately" at once. */
-async function recentSent(gone?: Span): Promise<Map<string, Last>> {
+async function recentSent(gone?: Span, known?: Promise<QuoteChecks>): Promise<Map<string, Last>> {
   const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
   const out = new Map<string, Last>();
-  const deleted = await deletedIds("estimates");
-  const inZoho = await stillInZoho();
+  const { deleted, inZoho } = await (known ?? quoteChecks());
   for (const s of await (await sentCol()).find({ at: { $gte: since } }).sort({ at: 1 }).toArray()) {
     // Deleted in Zoho since; one sent in the last 15 minutes may simply not be in the Sales copy yet.
     if (goneFrom(gone, s._id, s.at) || deleted.has(s._id) || (Date.now() - Date.parse(s.at) > 15 * 60_000 && !inZoho(s.number, s.at.slice(0, 10)))) continue;
@@ -177,13 +173,18 @@ async function freshQuoteStatus(): Promise<Map<string, string>> {
  * so a quote in its window it doesn't hold was deleted — the Reports copy behind "Last quotation" refreshes only every few
  * hours. Older quotes (before the window), or an empty copy, can't be judged: they count as still there.
  */
-async function stillInZoho(): Promise<(number: string, date: string) => boolean> {
-  const status = await freshQuoteStatus();
+function stillInZoho(status: Map<string, string>): (number: string, date: string) => boolean {
   const from = ymd(syncWindowStart(new Date()));
   return (number, date) => !status.size || !number || date < from || status.has(number);
 }
 
-const lastQuote = (h: History | undefined, mine: Last | undefined) => (mine && (!h?.quote || mine.date >= h.quote.date) ? mine : h?.quote);
+/** Deleted quotations and the Sales copy's statuses, read once per call (4 Dec: the list read each of them 2–3 times). */
+type QuoteChecks = { deleted: Set<string>; status: Map<string, string>; inZoho: (number: string, date: string) => boolean };
+async function quoteChecks(): Promise<QuoteChecks> {
+  const [deleted, status] = await Promise.all([deletedIds("estimates"), freshQuoteStatus()]);
+  return { deleted, status, inZoho: stillInZoho(status) };
+}
+
 
 /**
  * Zoho's sales people who made a quote in the last year, busiest first. Zoho has some twice in different capitals
@@ -433,10 +434,11 @@ export async function GET(request: Request) {
         ? zohoGet<{ estimate?: Record<string, unknown> }>(`/estimates/${fromId}`).then((r) => (r.estimate && String(r.estimate.customer_id) === customerId ? { estimates: [r.estimate], detail: r as Detail } : { estimates: [] }))
         : zohoGet<{ estimates?: Record<string, unknown>[] }>("/estimates", { customer_id: customerId, sort_column: "date", sort_order: "D", per_page: 1 })
           .then(async (r) => { const id = r.estimates?.[0]?.estimate_id; return { ...r, detail: id ? await zohoGet<Detail>(`/estimates/${id}`) : undefined }; });
+      const checks = quoteChecks();
       const [ct, list, h, mine, people, nt] = await Promise.all([
         zohoGet<{ contact?: Record<string, unknown> & { contact_persons?: Record<string, unknown>[]; billing_address?: { city?: string; state?: string } } }>(`/contacts/${customerId}`),
         listed,
-        histories(), zohoLatest().then((z) => recentSent(z?.quotes)), salespeople(), defaultNotesTerms(),
+        histories(checks), zohoLatest().then((z) => recentSent(z?.quotes, checks)), salespeople(), defaultNotesTerms(),
       ]);
       const c = ct.contact ?? {};
       const contacts = (c.contact_persons ?? []).map((p) => ({
@@ -478,41 +480,18 @@ export async function GET(request: Request) {
     }
 
     // The list: search, filters, sort, one page.
-    const [{ docs: all }, h, z, info, status] = await Promise.all([readAll<ZohoLead>("zohoCustomers"), histories(), zohoLatest(), quotesInfo(), freshQuoteStatus().catch(() => new Map<string, string>())]);
-    const [mine, starred] = await Promise.all([recentSent(z?.quotes), isShikha(me) ? emailedBy(me) : Promise.resolve(null)]);
-    const docs = all.filter((c) => !goneFrom(z?.customers, c.contactId, c.createdAt));
-    const text = nameKey(q.get("q") ?? "");
-    const words = (q.get("q") ?? "").toLowerCase().trim();
-    const sector = q.get("sector") ?? "";
-    const type = q.get("type") ?? "";
-    const digits = words.replace(/\D/g, "");
-    const rows = docs.filter((c) => (!sector || c.sector === sector) && (!type || c.type === type)
-      && (!words || nameKey(c.name).includes(text) || (c.email ?? "").toLowerCase().includes(words) || (digits.length >= 4 && (c.mobile ?? c.phone ?? "").replace(/\D/g, "").includes(digits))));
-    const withLast = rows.map((c) => ({ c, quote: lastQuote(h.get(c.contactId), mine.get(c.contactId)), invoice: h.get(c.contactId)?.invoice ?? null }));
-    // Default: customers quoted or billed most recently first (the ones you're working with), then A–Z. Quick sorts
-    // (owner, 30 Oct): by name, by last quotation (newest / oldest / biggest), by last bought, never quoted first.
-    type Row = (typeof withLast)[number];
-    const latest = (x: Row) => [x.quote?.date ?? "", x.invoice ?? ""].sort().at(-1)!;
-    const az = (a: Row, b: Row) => a.c.name.localeCompare(b.c.name);
-    const has = (v: unknown) => (v ? 0 : 1); // the ones without go last
-    const SORTS: Record<string, (a: Row, b: Row) => number> = {
-      recent: (a, b) => latest(b).localeCompare(latest(a)),
-      name: () => 0,
-      name_desc: (a, b) => b.c.name.localeCompare(a.c.name),
-      quote: (a, b) => has(a.quote) - has(b.quote) || (b.quote?.date ?? "").localeCompare(a.quote?.date ?? ""),
-      quote_old: (a, b) => has(a.quote) - has(b.quote) || (a.quote?.date ?? "").localeCompare(b.quote?.date ?? ""),
-      amount: (a, b) => has(a.quote) - has(b.quote) || (b.quote?.amount ?? 0) - (a.quote?.amount ?? 0),
-      bought: (a, b) => has(a.invoice) - has(b.invoice) || (b.invoice ?? "").localeCompare(a.invoice ?? ""),
-      never: (a, b) => has(!a.quote) - has(!b.quote) || latest(b).localeCompare(latest(a)),
-    };
-    const order = SORTS[q.get("sort") ?? ""] ?? SORTS.recent;
-    withLast.sort((a, b) => order(a, b) || az(a, b));
+    const checks = quoteChecks();
+    const [{ docs: all }, h, z, info, status] = await Promise.all([readAll<ZohoLead>("zohoCustomers"), histories(checks), zohoLatest(), quotesInfo(), checks.then((c) => c.status)]);
+    const [mine, starred] = await Promise.all([recentSent(z?.quotes, checks), isShikha(me) ? emailedBy(me) : Promise.resolve(null)]);
+    // Kept sorted per server, rebuilt only when what it's made of changes (customerList.ts — Vercel CPU, 4 Dec).
+    const { rows: withLast, sectors, types } = customerList(all, h, mine, z?.customers, (c) => !goneFrom(z?.customers, c.contactId, c.createdAt), {
+      q: q.get("q") ?? "", sector: q.get("sector") ?? "", type: q.get("type") ?? "", sort: q.get("sort") ?? "",
+    });
     const page = Math.max(0, Number(q.get("page")) || 0);
-    const count = (k: "sector" | "type") => [...docs.reduce((m, c) => (c[k] ? m.set(c[k]!, (m.get(c[k]!) ?? 0) + 1) : m), new Map<string, number>())].sort((a, b) => b[1] - a[1]).map(([v]) => v);
     return Response.json({
       connected: info, scopes: QUOTE_SCOPES, admin: isAdmin(me), live: process.env.VERCEL_ENV === "production", states: INDIA_STATES,
       customerTypes: CUSTOMER_FIELDS.type.options, customerSectors: CUSTOMER_FIELDS.sector.options,
-      total: withLast.length, page, pageSize: PAGE, sectors: count("sector"), types: count("type"),
+      total: withLast.length, page, pageSize: PAGE, sectors, types,
       customers: withLast.slice(page * PAGE, page * PAGE + PAGE).map(({ c, quote, invoice }) => ({
         id: c.contactId, name: c.name, email: c.email ?? null, phone: c.mobile ?? c.phone ?? null, sector: c.sector ?? null, type: c.type ?? null,
         lastQuote: quote ? { ...quote, status: status.get(quote.number) || quote.status, ...(starred && quote.id && starred.has(quote.id) ? { mine: true } : {}) } : null, lastInvoice: invoice,
