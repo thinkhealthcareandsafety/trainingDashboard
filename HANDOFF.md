@@ -29,7 +29,7 @@ Converter 1.1 s (was 8.2), Logistics 2.3 s (was 25.7), board 0.5, Accounts 0.6, 
 Sales copy. Unexplained: Sales, Accounts and Quotations all have no `maxDuration` (the same default group as ~55 routes),
 yet only Sales is slow. Next: time Sales a few times in a row and in parallel; if it stays cold, make a fresh server's
 Sales cheaper (its cost: salesDocs pack 4.5 s + Analytics item tables 7 s / 676 KB). Scheduled runs: none by 10:20 (the
-workflow went live at 09:48). **Sales fix (not pushed yet):** `salesData` saves the finished board zipped in `packs`
+workflow went live at 09:48). **Sales fix (pushed `8d40cee`, live 10:28; measured: a server without the board 2.4–3.2 s, with it 0.1–0.3 s):** `salesData` saves the finished board zipped in `packs`
 `_id: "salesBoard"` with its version `key` (1,672 KB JSON → 208 KB); a server without it reads that one document
 (~2–2.5 s at ~95 KB/s) instead of building (8.4–8.8 s, measured cold 3 times). Older key → ignored, built as before.
 Don't poll the GitHub API anonymously: 60 calls an hour, used up at 10:20 (use the
