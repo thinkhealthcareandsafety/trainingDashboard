@@ -67,7 +67,12 @@ and `trainings` (snapshot + `boardTrainings`); `/api/trainings` in keep-warm.yml
 17.9 s** (warm-up didn't reach those servers), accounts 1.2 s, converter 4.0 s, sales 2.4 s. **Lesson:** the warm-up often
 misses the servers the team reaches; what reliably helps is a saved finished result any server can read (Sales board,
 Accounts service ids). Candidates for the same: the trainings answer (keyed on snapshot version + cardEvents fp + day)
-and Logistics' list.
+and Logistics' list. **Then (not pushed yet):** `src/lib/resultPack.ts` (`readResult` / `writeResult` exact version;
+`readLatest` / `dropResults`). `/api/trainings`: key = `copyVersion()` (zohoSync, two tiny reads, also starts a due page
+sync) + cardEvents `fingerprint` + IST day; memory → `packs` `trainingsAnswer` → build; syncedAt / error always current;
+`?refresh=1` builds. Logistics (owner chose "show saved, then refresh"): no fresh `listCache` → last saved list
+(`logisticsList:list|hidden`, ≤ 30 min) with `stale: true`; the page shows "Updating…", starts nothing from it (AI read /
+scan effects skip stale) and asks `fresh=1`; any POST drops the saved lists. `metaLite` uses `copyVersion`.
 **Vercel CPU, measured (Usage + project Observability, read-only):** 1 h 51 min since 27 Nov; ~17–22 min per working day
 → ~5–8 h/month against the free **4 h**. Observability, last 12 h (4:04 am–4:04 pm IST): trainings 263 calls 60 s
 (228 ms each) · invoice-converter 3.4K 60 s (the DSC signer's 10 s poll, 24/7) · zoho/sync 441 52 s · changes 4K 52 s ·

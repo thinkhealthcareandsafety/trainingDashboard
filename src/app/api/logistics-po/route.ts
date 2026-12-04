@@ -1,5 +1,6 @@
 import { ROUTE_PIECES, isWarmCall, warmUp } from "@/lib/warm";
 import { signedInMember, unauthorized } from "@/lib/auth";
+import { dropResults, readLatest, writeResult } from "@/lib/resultPack";
 import { canConvertInvoices, isAdmin } from "@/lib/roles";
 import { SURESHIP_URL, refreshShipments, saveSureship, sureshipInfo } from "@/lib/sureship";
 import { isLogisticsUser } from "@/lib/logistics";
@@ -38,6 +39,15 @@ const may = (m: { id: string; name: string }) => canConvertInvoices(m) || isLogi
 // Vercel CPU time), dropped on any change made here.
 let listCache: { key: string; at: number; body: Record<string, unknown> } | null = null;
 const LIST_MS = 60_000;
+/*
+ * Show the saved list, then refresh (owner, 4 Dec): a server that hasn't built the list took 10–18 s. The last list any
+ * server built (up to SAVED_MS old) is answered at once with `stale: true`; the page shows it ("Updating…", nothing
+ * started from it) and asks again with `fresh=1`, which builds it as before and saves it. Any change here drops the
+ * saved lists, so nobody is shown the list from before their own change.
+ */
+const SAVED_MS = 30 * 60_000;
+const savedId = (key: string) => `logisticsList:${key}`;
+const dropSaved = () => dropResults([savedId("list"), savedId("hidden")]);
 
 export async function GET(request: Request) {
   if (isWarmCall(request)) return Response.json(await warmUp(ROUTE_PIECES["logistics-po"])); // keep-warm (warm.ts): before sign-in
@@ -81,13 +91,20 @@ export async function GET(request: Request) {
     }
     const key = q.get("hidden") === "1" ? "hidden" : "list";
     if (listCache && listCache.key === key && Date.now() - listCache.at < LIST_MS) return json({ ...listCache.body, canMake: canConvertInvoices(me), sureship: { ...(listCache.body.sureship as object), canConnect: isAdmin(me) } });
+    if (q.get("fresh") !== "1") {
+      const saved = await readLatest<Record<string, unknown>>(savedId(key), SAVED_MS);
+      if (saved) return json({ ...saved.data, stale: true, savedAt: saved.at, canMake: canConvertInvoices(me), sureship: { ...(saved.data.sureship as object), canConnect: isAdmin(me) } });
+    }
     let mailError: string | undefined;
     if (q.get("look") !== "0") await checkPoMail(false).then((r) => { if (r.added) listCache = null; }).catch((e) => { mailError = e instanceof Error ? e.message : String(e); });
     const [pos, mail] = await Promise.all([poList(q.get("hidden") === "1"), mailState()]);
     const sureship = { ...(await sureshipInfo()), url: SURESHIP_URL, canConnect: isAdmin(me) };
     const { poReadOn } = await import("@/lib/poRead");
     const body = { pos, mail: { ...mail, ...(mailError ? { error: mailError } : {}) }, sureship, aiOn: poReadOn() };
-    if (!mailError) listCache = { key, at: Date.now(), body };
+    if (!mailError) {
+      listCache = { key, at: Date.now(), body };
+      await writeResult(savedId(key), String(Date.now()), body);
+    }
     return json({ ...body, canMake: canConvertInvoices(me) });
   } catch (e) {
     return json({ error: e instanceof Error ? e.message : "Couldn't load" }, 502);
@@ -99,6 +116,7 @@ export async function POST(request: Request) {
   if (!me) return unauthorized();
   if (!may(me)) return json({ error: "Not for your account" }, 403);
   listCache = null; // whatever changes, the next list is built fresh
+  await dropSaved();
   const maker = canConvertInvoices(me);
   try {
     if ((request.headers.get("content-type") ?? "").includes("multipart/form-data")) {
@@ -149,6 +167,7 @@ export async function POST(request: Request) {
     if (action === "aiRead") {
       const ai = await readPoAi(id, b.again === true);
       listCache = null;
+      await dropSaved();
       return json({ ok: true, state: ai.state, ...(ai.error ? { readError: ai.error } : {}) });
     }
     if (!maker) return json({ error: "Only converter users change POs" }, 403);

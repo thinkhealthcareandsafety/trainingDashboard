@@ -817,16 +817,27 @@ const GM = globalThis as unknown as { __thMeta?: { key: string; data: { team: st
  * the current one; otherwise only the customers (kept copy, cachedRead.ts) and the team list. Starts a due page sync the
  * same way getSnapshot does. Null: the first Zoho sync hasn't finished yet.
  */
-export async function metaLite(): Promise<{ team: string[]; customers: string[]; error?: string } | null> {
+/**
+ * The Zoho copy's version (the same number a snapshot carries), without loading the copy: two tiny reads. Starts a due page
+ * sync the way getSnapshot does. Null: the first sync hasn't finished (the caller loads it the usual way).
+ */
+export async function copyVersion(): Promise<{ version: number; syncedAt?: string; error?: string } | null> {
   const [state, local] = await Promise.all([loadState(), localVersion().catch(() => 0)]);
-  if (!state.syncedAt && !state.version) {
+  if (!state.syncedAt && !state.version) return null;
+  const retryOk = !state.attemptAt || Date.now() - state.attemptAt > RETRY_MS;
+  if (retryOk && liveSyncDue(state.syncedAt, await zohoCallsToday())) after(() => runSync({ trigger: "page" }).then(() => undefined, () => undefined));
+  return { version: (state.version ?? 0) * 1_000_000 + local, syncedAt: state.syncedAt, error: state.error };
+}
+
+export async function metaLite(): Promise<{ team: string[]; customers: string[]; error?: string } | null> {
+  const v = await copyVersion();
+  if (!v) {
     const snap = await getSnapshot(); // the very first sync
     return snap ? { ...metaData(snap), error: snap.error } : null;
   }
-  const retryOk = !state.attemptAt || Date.now() - state.attemptAt > RETRY_MS;
-  if (retryOk && liveSyncDue(state.syncedAt, await zohoCallsToday())) after(() => runSync({ trigger: "page" }).then(() => undefined, () => undefined));
+  const state = v;
   const mem = G.__thSnap;
-  if (mem && mem.version === (state.version ?? 0) * 1_000_000 + local) return { ...metaData(mem), error: state.error };
+  if (mem && mem.version === v.version) return { ...metaData(mem), error: state.error };
   const [{ docs, fp }, users] = await Promise.all([readAll<ZohoLead>("zohoCustomers"), (await kv()).findOne({ _id: "zoho_users" })]);
   const team = (users?.team as string[] | undefined) ?? [];
   const key = `${fp}|${team.join("\n")}`;

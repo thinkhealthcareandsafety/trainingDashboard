@@ -13,7 +13,8 @@ import { OrderPane, Progress } from "./OrderPane";
  * work first) on the left, the chosen order on the right. Every order is shown; the tiles narrow it down.
  */
 
-type Data = { pos: PoView[]; mail: { connected: boolean; at?: string; error?: string }; sureship: Sure; canMake: boolean; aiOn?: boolean };
+/** `stale`: the last saved list, shown while the fresh one is built (nothing is started from it). */
+type Data = { pos: PoView[]; mail: { connected: boolean; at?: string; error?: string }; sureship: Sure; canMake: boolean; aiOn?: boolean; stale?: boolean };
 type Row = { po: PoView; stage: OrderStage; at: number; date: string };
 
 const TILE: Record<OrderStage, { on: string; off: string; num: string }> = {
@@ -54,12 +55,14 @@ export function OrdersView({ tabs, openFirst }: { tabs?: React.ReactNode; openFi
   const onPage = useRef(true);
   useEffect(() => () => { onPage.current = false; }, []);
 
-  const load = useCallback(async (look = true) => {
-    const r = await fetch(`${API}?${hidden ? "hidden=1&" : ""}${look ? "" : "look=0"}`, { cache: "no-store" }).catch(() => null);
+  const load = useCallback(async (look = true, fresh = false): Promise<void> => {
+    const r = await fetch(`${API}?${hidden ? "hidden=1&" : ""}${look ? "" : "look=0&"}${fresh ? "fresh=1" : ""}`, { cache: "no-store" }).catch(() => null);
     const j = (await r?.json().catch(() => null)) as (Data & { error?: string }) | null;
     if (!r?.ok || !j || j.error) { setError(j?.error ?? "Couldn't load the orders."); return; }
     setError("");
-    setData(j);
+    // A fresh list never gives way to a saved one that arrives after it.
+    setData((d) => (j.stale && d && !d.stale ? d : j));
+    if (j.stale && !fresh && onPage.current) await load(look, true);
   }, [hidden]);
   useEffect(() => { void load(); }, [load]);
   const needItems = useCallback(async () => {
@@ -72,6 +75,7 @@ export function OrdersView({ tabs, openFirst }: { tabs?: React.ReactNode; openFi
   // Full PO reading (owner, 2 Dec): Claude reads each new PO on the server, one per request, while this page is open.
   const aiAsked = useRef(new Set<string>());
   useEffect(() => {
+    if (data?.stale) return; // only from the fresh list
     const due = (data?.pos ?? []).filter((p) => p.ai?.state === "due" && !aiAsked.current.has(p._id));
     if (!due.length) return;
     let stop = false;
@@ -91,6 +95,7 @@ export function OrdersView({ tabs, openFirst }: { tabs?: React.ReactNode; openFi
   // Scans and photos: their first page is read here, in this browser, one at a time (only when Claude isn't reading them).
   const read = useRef(new Set<string>());
   useEffect(() => {
+    if (data?.stale) return; // only from the fresh list
     const due = (data?.pos ?? []).filter((p) => p.look === "due" && p.hasPdf && p.ai?.state !== "due" && p.ai?.state !== "done" && !read.current.has(p._id));
     if (!due.length) return;
     let stop = false;
@@ -187,6 +192,7 @@ export function OrdersView({ tabs, openFirst }: { tabs?: React.ReactNode; openFi
           <button type="button" aria-pressed={hidden} onClick={() => setHidden(!hidden)} className={`press rounded-full px-1.5 py-0.5 ${hidden ? "font-semibold text-brand" : "hover:text-ink"}`}>{hidden ? "Hide removed" : "Removed"}</button>
         </div>
       </div>
+      {data?.stale && !note && <p className="text-[12.5px] text-muted" role="status">Updating…</p>}
       {note && <p className="text-[12.5px] text-muted" role="status">{note}</p>}
       {data && !data.mail.connected && <ConnectMailbox onDone={() => void load()} />}
       {data?.mail.error && <p className="rounded-xl bg-medium-bg px-4 py-2.5 text-[13px] text-ink-2">{MAILBOX}: {data.mail.error}</p>}
