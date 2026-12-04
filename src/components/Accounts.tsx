@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AGE_BUCKETS, type AccCustomer, type AccInvoice, type AgeKey, type Finance, type FinanceChoices, type Marks, type Note, type OverdueSummary, type SortKey, bucketOf, daysLate, filterCustomers, overdueSummary, sortCustomers } from "@/lib/accountsRules";
+import { AGE_BUCKETS, type AccCustomer, type AccInvoice, type AgeKey, type Finance, type FinanceChoices, type Marks, type Note, type OverdueSummary, type SortKey, daysLate, filterCustomers, overdueSummary, sortCustomers } from "@/lib/accountsRules";
 import { fmtDate, fmtINR } from "@/lib/dates";
 import { zohoUrl } from "@/lib/zohoLinks";
 import { Modal, Segmented, btn, inputCls } from "./ui";
@@ -166,7 +166,6 @@ function Customer({ c, onOpen, onFinance }: { c: AccCustomer; onOpen: (i: AccInv
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-[18px] font-semibold tracking-tight text-ink" title={c.name}>{c.name}</h2>
           <p className="mt-0.5 text-[14.5px] text-ink-2"><b className="num text-[16px] font-semibold text-ink">{fmtINR(c.owed)}</b> due · {plural(c.invoices.length, "invoice")}</p>
-          <MiniAge c={c} />
           <div className="mt-3"><FinanceLine customerId={c.id} customer={c.name} f={c.finance} onSave={onFinance} /></div>
         </div>
       </div>
@@ -303,16 +302,6 @@ function WeekLine({ s, on, onToggle }: { s: OverdueSummary; on: boolean; onToggl
   );
 }
 
-/** A customer's own age split, thin, under their total. */
-function MiniAge({ c }: { c: AccCustomer }) {
-  const parts = AGE_BUCKETS.map((b) => ({ k: b.key, v: c.invoices.filter((i) => bucketOf(lateBy(i.due)) === b.key).reduce((n, i) => n + i.balance, 0) })).filter((x) => x.v > 0);
-  if (!parts.length) return null;
-  return (
-    <div className="mt-2 flex h-2 w-full max-w-xs gap-[2px]" role="img" aria-label={parts.map((x) => `${ageLabel(x.k)} ${fmtINR(x.v)}`).join(", ")}>
-      {parts.map((x) => <span key={x.k} className="rounded-full" style={{ flexGrow: x.v, flexBasis: 0, background: `var(--age-${AGE_VAR[x.k]})` }} title={`${ageLabel(x.k)}: ${fmtINR(x.v)}`} />)}
-    </div>
-  );
-}
 
 /** An invoice tile: number, amount still due, days late, and what's not done yet in plain words. */
 function Chip({ i, fallback, onClick }: { i: AccInvoice; fallback?: Finance; onClick: () => void }) {
@@ -320,8 +309,7 @@ function Chip({ i, fallback, onClick }: { i: AccInvoice; fallback?: Finance; onC
   const late = lateBy(i.due);
   const tag = "rounded-full bg-surface px-2 py-0.5 text-[12px] font-medium text-ink-2 ring-1 ring-line";
   return (
-    <button type="button" onClick={onClick} className="press group relative flex flex-col overflow-hidden rounded-xl border border-line bg-surface-2/60 py-3 pl-4 pr-3 text-left transition hover:-translate-y-px hover:border-line-strong hover:bg-surface-2 hover:shadow-sm">
-      <span aria-hidden className="absolute inset-y-0 left-0 w-1" style={{ background: `var(--age-${AGE_VAR[bucketOf(late)]})` }} />
+    <button type="button" onClick={onClick} className="press group relative flex flex-col overflow-hidden rounded-xl border border-line bg-surface-2/60 py-3 px-3.5 text-left transition hover:-translate-y-px hover:border-line-strong hover:bg-surface-2 hover:shadow-sm">
       <span className="flex items-center justify-between gap-2">
         <span className="num truncate text-[15.5px] font-semibold text-ink">{i.number}</span>
         {Boolean(i.notes?.length) && <svg viewBox="0 0 16 16" className="size-4 shrink-0 text-muted" fill="none" stroke="currentColor" strokeWidth="1.5" aria-label={`${i.notes!.length} notes`}><path d="M3 3.5h10v7H7l-3 2.5v-2.5H3z" /></svg>}
