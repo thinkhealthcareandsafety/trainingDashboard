@@ -1,7 +1,7 @@
 // Quotation email templates (src/lib/quoteEmails.ts): items → topics, names filled in, templates, HTML.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { TEMPLATES, brandsOf, buildQuoteEmail, itemTable, listNames, mergeCc, signature, suggestTemplate, textToHtml, topicOf, topicsOf, splitZiaReply, splitZiaPrices, ziaBrief, ziaEmail, ziaEmailHtml, ziaPrompt } from "@/lib/quoteEmails";
+import { TEMPLATES, brandsOf, buildQuoteEmail, itemTable, listNames, mergeCc, signature, suggestTemplate, textToHtml, topicOf, topicsOf, splitZiaReply, splitZiaPrices, ziaBrief, ziaEmail, ziaEmailHtml, ziaPricesByItem, percentChange, ziaPrompt } from "@/lib/quoteEmails";
 
 const base = { company: "Tata Motors", contact: "Mr. Rajesh Kumar", number: "QT-001234", total: 185000, expiry: "2026-12-03", salesperson: "Pranjal" };
 
@@ -147,6 +147,37 @@ test("Zia's email: changed prices rebuild the table; Zia's own name / signature 
   assert.match(p, /1\. Floor Tape × 1, ₹1,325 each before GST, GST 18%/);
   assert.match(p, /PRICES/);
   assert.equal(splitZiaPrices("Hi\n\nWarm regards,").prices.size, 0);
+});
+
+test("Zia's live answer (4 Dec): lines numbered 1 and 1, and a wrong 5% sum — the table is still right", () => {
+  const q = { ...base, total: 5380.8, lines: [{ name: "Test Kit", qty: 2, group: null, rate: 295, gst: 12 }, { name: "AED Pads", qty: 1, group: null, rate: 4000, gst: 18 }] };
+  const reply = "Dear Sir,\n\nAdjusted as requested.\n\nWarm regards,\n\nPRICES\n1 | 2 | 354.63\n1 | 1 | 4200.00";
+  const r = ziaEmail(reply, q, {}, "make all prices 5% more");
+  assert.match(r.html, /₹309\.75/); // 295 + 5%, not Zia's 354.63
+  assert.match(r.html, /₹4,200/);
+  assert.doesNotMatch(r.html, /354\.63/);
+  assert.match(r.html, /₹5,649\.84/); // 5380.8 + (619.5 × 1.12 − 590 × 1.12) + (4200 − 4000) × 1.18
+  // Without a percentage in the request, Zia's prices are used — still on the right items.
+  assert.match(ziaEmail(reply, q).html, /₹354\.63[\s\S]*₹4,200/);
+});
+
+test("which item each PRICES line is for", () => {
+  const l = (n: number, rate = 1) => ({ n, qty: 1, rate });
+  assert.deepEqual([...ziaPricesByItem([l(2, 5), l(1, 4)], 2)].sort(), [[1, l(1, 4)], [2, l(2, 5)]]); // proper numbers
+  assert.deepEqual([...ziaPricesByItem([l(1, 4), l(1, 5)], 2)], [[1, l(1, 4)], [2, l(1, 5)]]); // repeated: in order
+  assert.equal(ziaPricesByItem([l(1), l(1), l(1)], 2).size, 0); // makes no sense: none
+  assert.deepEqual([...ziaPricesByItem([l(2, 9)], 3)], [[2, l(2, 9)]]); // just one item changed
+  assert.equal(ziaPricesByItem([l(4)], 3).size, 0);
+});
+
+test("the percentage asked for", () => {
+  assert.equal(percentChange("make all prices 5% more"), 5);
+  assert.equal(percentChange("Give them a 10% discount"), -10);
+  assert.equal(percentChange("increase AED pads by 7.5 percent"), 7.5);
+  assert.equal(percentChange("reduce by 3%"), -3);
+  assert.equal(percentChange("a warm friendly email"), null);
+  assert.equal(percentChange("5% more on pads and 10% off kits"), null); // two different ones
+  assert.equal(percentChange("5% on pads"), null); // no direction
 });
 
 test("no dash or hyphen in our own words, in any template or paragraph; the signature stays word for word", () => {

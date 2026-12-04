@@ -811,8 +811,10 @@ function EmailStep({ quote, live, customerId, onContact, known, compose, onBack,
   const [ziaText, setZiaText] = useState("");
   const [ziaBusy, setZiaBusy] = useState(false);
   const [ziaMsg, setZiaMsg] = useState("");
+  const askedFor = useRef("");
   const toZia = async () => {
     setZiaBusy(true); setZiaMsg("");
+    askedFor.current = ziaText;
     const r = await fetch("/api/quotations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ zia: { request: ziaText, quote: compose } }) }).catch(() => null);
     const j = r ? ((await r.json().catch(() => ({}))) as { ok?: boolean; via?: string; mailbox?: string; error?: string }) : { error: "Couldn't reach the server" };
     if (j.ok && j.via === "flow") {
@@ -838,7 +840,8 @@ function EmailStep({ quote, live, customerId, onContact, known, compose, onBack,
     const j = r ? ((await r.json().catch(() => ({}))) as { subject?: string; html?: string; text?: string; error?: string; waiting?: boolean }) : { error: "Couldn't reach the server" };
     if (!quiet) setZiaBusy(false);
     // Through Zoho Flow it's just Zia's words: the item table and the sender's signature go with them. A Zoho Mail draft is the whole email.
-    const made = j.text != null ? ziaEmail(j.text, compose, overrides.current) : null;
+    // What was asked (a "5% more" is worked out here, not by Zia — quoteEmails.ts percentChange).
+    const made = j.text != null ? ziaEmail(j.text, compose, overrides.current, askedFor.current || ziaText) : null;
     const html = made ? made.html : j.html;
     if (j.waiting || (quiet && (j.error || html == null))) return false;
     if (j.error || html == null) { setZiaMsg(j.error ?? "Nothing came back"); return false; }

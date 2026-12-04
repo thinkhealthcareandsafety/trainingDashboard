@@ -375,18 +375,45 @@ export function ziaEmailHtml(text: string, q: QuoteEmailInput, overrides: Templa
  * Zia's PRICES block (owner, 2 Dec: "it should update the messages and tables"): one line per item, `<n> | <qty> | <unit
  * price before GST>`, in the quote's order. Taken off the text; a line that doesn't parse is ignored.
  */
-export function splitZiaPrices(text: string): { text: string; prices: Map<number, { qty: number; rate: number }> } {
+export function splitZiaPrices(text: string): { text: string; prices: Map<number, { qty: number; rate: number }>; list: { n: number; qty: number; rate: number }[] } {
   const prices = new Map<number, { qty: number; rate: number }>();
+  const list: { n: number; qty: number; rate: number }[] = [];
   const m = text.match(/\n[ \t]*\**[ \t]*prices[ \t]*:?[ \t]*\**[ \t]*\n[\s\S]*$/i);
-  if (!m) return { text, prices };
+  if (!m) return { text, prices, list };
   const num = (v: string) => Number(v.replace(/[₹,\s]|rs\.?/gi, ""));
   for (const line of m[0].split("\n")) {
     const p = line.match(/^\s*[•*-]?\s*(\d+)\s*[.)]?\s*\|\s*([\d.,\s]+)\|\s*((?:₹|rs\.?)?\s*[\d.,\s]+)\s*$/i);
     if (!p) continue;
     const qty = num(p[2]), rate = num(p[3]);
-    if (Number.isFinite(qty) && qty > 0 && Number.isFinite(rate) && rate >= 0) prices.set(Number(p[1]), { qty, rate });
+    if (Number.isFinite(qty) && qty > 0 && Number.isFinite(rate) && rate >= 0) { prices.set(Number(p[1]), { qty, rate }); list.push({ n: Number(p[1]), qty, rate }); }
   }
-  return { text: text.slice(0, m.index).trimEnd(), prices };
+  return { text: text.slice(0, m.index).trimEnd(), prices, list };
+}
+
+/**
+ * Which item each PRICES line is for. Zia numbered them wrong in the live test (4 Dec: "1 | 2 | …" then "1 | 1 | …" for
+ * item 2, so item 1 got item 2's price): numbers used only when each is a different item of the quote; otherwise, one
+ * line per item means they're in order; anything else is ignored (the quote's own prices stay).
+ */
+export function ziaPricesByItem(list: { n: number; qty: number; rate: number }[], items: number): Map<number, { qty: number; rate: number }> {
+  const ns = list.map((l) => l.n);
+  if (list.length && new Set(ns).size === ns.length && ns.every((n) => n >= 1 && n <= items)) return new Map(list.map((l) => [l.n, l]));
+  if (list.length === items) return new Map(list.map((l, i) => [i + 1, l]));
+  return new Map();
+}
+
+/**
+ * The one percentage change asked for in "What to write" ("5% more", "give 10% discount", "increase by 7.5%"), as +5 / −10;
+ * null when there's none, several, or the direction isn't clear. Zia got the sum wrong in the live test (4 Dec: 5% more on
+ * ₹295 came back ₹354.63), so the new price of each item Zia changed is worked out here.
+ */
+export function percentChange(request: string): number | null {
+  const t = request.toLowerCase();
+  const values = [...new Set([...t.matchAll(/(\d+(?:\.\d+)?)\s*(?:%|percent\b|per cent\b)/g)].map((m) => Number(m[1])))];
+  if (values.length !== 1 || !(values[0] > 0 && values[0] < 100)) return null;
+  const up = /\b(more|extra|higher|increase[ds]?|raise[ds]?|up|hike[ds]?|add(?:ed)?|plus|above|markup|mark up)\b/.test(t);
+  const down = /\b(less|lower|off|discount(?:ed|s)?|decrease[ds]?|down|reduce[ds]?|reduction|cheaper|minus|below|cut)\b/.test(t);
+  return up === down ? null : up ? values[0] : -values[0];
 }
 
 const SIGN_OFF = /^\s*\**\s*((?:warm |best |kind |with )?regards|yours (?:sincerely|faithfully|truly)|thank you|thanks|sincerely|cheers)\b[^\n]*$/i;
@@ -397,8 +424,10 @@ const SIGN_OFF = /^\s*\**\s*((?:warm |best |kind |with )?regards|yours (?:sincer
  * based on the salesperson"). Whatever Zia wrote from its sign-off on (a name, a company) is dropped. `changed` = the table
  * differs from the quote, so the attached Zoho PDF still has the old prices.
  */
-export function ziaEmail(text: string, q: QuoteEmailInput, overrides: TemplateOverrides = {}): { html: string; changed: boolean } {
-  const { text: t0, prices } = splitZiaPrices(text.trim());
+export function ziaEmail(text: string, q: QuoteEmailInput, overrides: TemplateOverrides = {}, request = ""): { html: string; changed: boolean } {
+  const { text: t0, list } = splitZiaPrices(text.trim());
+  const prices = ziaPricesByItem(list, q.lines.length);
+  const pct = percentChange(request);
   const rows = t0.split("\n");
   let cut = -1;
   for (let i = rows.length - 1; i >= Math.max(0, rows.length - 8); i--) if (SIGN_OFF.test(rows[i])) { cut = i; break; }
@@ -407,7 +436,10 @@ export function ziaEmail(text: string, q: QuoteEmailInput, overrides: TemplateOv
   const r2 = (n: number) => Math.round(n * 100) / 100;
   const lines = q.lines.map((l, i) => {
     const p = prices.get(i + 1);
-    return p ? { ...l, qty: p.qty, rate: r2(p.rate) } : l;
+    if (!p) return l;
+    // A price Zia changed, with a percentage asked for: that percentage of the quote's price (Zia's sum isn't trusted).
+    const rate = pct !== null && l.rate != null && Math.abs(p.rate - l.rate) >= 0.01 ? l.rate * (1 + pct / 100) : p.rate;
+    return { ...l, qty: p.qty, rate: r2(rate) };
   });
   const changed = lines.some((l, i) => l.qty !== q.lines[i].qty || (l.rate ?? 0) !== (q.lines[i].rate ?? 0));
   const sum = (ls: QuoteEmailLine[]) => ls.reduce((n, l) => n + lineTotal(l), 0);
