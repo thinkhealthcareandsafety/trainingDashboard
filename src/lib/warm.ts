@@ -29,12 +29,8 @@ const PIECES = {
   accounts: async () => (await import("./accounts")).accountsBoard(),
   // The Analytics copy's PI lines (Logistics' list: a PI of training items only isn't a shipment).
   soItems: async () => (await import("./analytics/source")).copyTable("salesOrderItems"),
-  // The Zoho copy and both boards' trainings (every page loads /api/trainings in the background).
-  trainings: async () => {
-    const { getSnapshot } = await import("./zohoSync");
-    const snap = await getSnapshot();
-    if (snap) await (await import("./fulfilServer")).boardTrainings(snap);
-  },
+  // /api/trainings' whole answer (every page loads it in the background), saved for every server (trainingsAnswer.ts).
+  trainings: async () => (await import("./trainingsAnswer")).trainingsAnswer(),
 } satisfies Record<string, () => Promise<unknown>>;
 export type Piece = keyof typeof PIECES;
 

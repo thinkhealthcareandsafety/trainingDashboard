@@ -73,6 +73,11 @@ sync) + cardEvents `fingerprint` + IST day; memory → `packs` `trainingsAnswer`
 `?refresh=1` builds. Logistics (owner chose "show saved, then refresh"): no fresh `listCache` → last saved list
 (`logisticsList:list|hidden`, ≤ 30 min) with `stale: true`; the page shows "Updating…", starts nothing from it (AI read /
 scan effects skip stale) and asks `fresh=1`; any POST drops the saved lists. `metaLite` uses `copyVersion`.
+Pushed `9d8fa74` (~11:00 UTC). First opens right after: trainings 10.3 s, logistics 18.3 s, because nothing had saved
+them yet (the warm piece built only the boards; nobody had opened Logistics); then saved (packs: trainingsAnswer 8 KB,
+logisticsList:list 19 KB, salesBoard 208 KB, accountsServiceIds 2 KB); second opens 0.1 s. **Not pushed yet:** the answer
+moved to `src/lib/trainingsAnswer.ts` (`trainingsAnswer(force)`), used by the route and the warm piece, so a deploy's
+warm-up also saves it.
 **Vercel CPU, measured (Usage + project Observability, read-only):** 1 h 51 min since 27 Nov; ~17–22 min per working day
 → ~5–8 h/month against the free **4 h**. Observability, last 12 h (4:04 am–4:04 pm IST): trainings 263 calls 60 s
 (228 ms each) · invoice-converter 3.4K 60 s (the DSC signer's 10 s poll, 24/7) · zoho/sync 441 52 s · changes 4K 52 s ·
