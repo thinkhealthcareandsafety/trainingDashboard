@@ -532,19 +532,6 @@ export async function runSync({ force = false, full = false, ...who }: { force?:
       log.salesError = e instanceof Error ? e.message : String(e);
       console.error(`[sales sync] failed: ${log.salesError}`);
     }
-    // The PI's Training Date in Zoho → the Training board (owner, 4 Dec: two-way, piTrainingDate.ts). Only when the copy
-    // moved since the last look (building the board costs CPU), and on its own: it never fails the sync. Only on a server
-    // that already holds the copy (4 Dec: loading it just for this downloaded several MB on the slowed free database);
-    // otherwise only when a PI's date looks new (piDatesMoved: ~40 KB; 4 Dec: the warm-only check missed every sync).
-    try {
-      const snap = G.__thSnap || (await (await import("./piTrainingDate")).piDatesMoved()) ? await getSnapshot() : null;
-      if (snap && snap.version !== G.__thPiDatesAt) {
-        G.__thPiDatesAt = snap.version;
-        await (await import("./piTrainingDate")).pullPiDates(snap);
-      }
-    } catch (e) {
-      console.error(`[pi dates] failed: ${e instanceof Error ? e.message : e}`);
-    }
     // The reply checks and the training reminders stay hourly (live sync, 12 Nov): Zoho Mail has its own limits, and a
     // reminder doesn't need minute precision. On the full checks too.
     if (!fullDue && now - (state.mailAt ?? 0) < 60 * 60_000) return "done";
@@ -592,9 +579,29 @@ export async function runSync({ force = false, full = false, ...who }: { force?:
     const skipLog = quiet && state.quietLogHour === hour;
     if (quiet) state.quietLogHour = hour;
     await (await kv()).replaceOne({ _id: "zoho_state" }, state as unknown as Record<string, unknown>, { upsert: true });
+    if (!error && log.result === "ok") await piDatesAfterSync();
     log.calls = await countCalls();
     await releaseLock(owner);
     if (!skipLog) await writeSyncLog({ ...log, ms: Date.now() - log.at.getTime(), error });
+  }
+}
+
+/**
+ * The PI's Training Date in Zoho → the Training board (owner, 4 Dec: two-way, piTrainingDate.ts), once the sync has saved
+ * its new version (4 Dec live test: run mid-sync, a warm server read its old copy and the date came one sync late). Only
+ * when the copy moved since the last look (building the board costs CPU), and on its own: it never fails the sync. Loads
+ * the copy only on a server that already holds it, or when a PI's date looks new (piDatesMoved: ~40 KB).
+ */
+async function piDatesAfterSync(): Promise<void> {
+  try {
+    const pd = await import("./piTrainingDate");
+    const snap = G.__thSnap || (await pd.piDatesMoved()) ? await getSnapshot() : null;
+    if (snap && snap.version !== G.__thPiDatesAt) {
+      G.__thPiDatesAt = snap.version;
+      await pd.pullPiDates(snap);
+    }
+  } catch (e) {
+    console.error(`[pi dates] failed: ${e instanceof Error ? e.message : e}`);
   }
 }
 
