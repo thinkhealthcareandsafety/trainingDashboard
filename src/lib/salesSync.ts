@@ -212,6 +212,14 @@ export async function salesVersion(): Promise<string> {
   return `${state.version}|${local}`;
 }
 
+/**
+ * The Sales copy as this server keeps it (cachedRead.ts): only documents changed since come down. A write into salesDocs
+ * from the dashboard must bump the "local" count (changes.ts) so this sees it at once.
+ */
+export async function keptSalesDocs<T extends { _id: string }>(): Promise<T[]> {
+  return readChanged<T>("salesDocs", await salesVersion());
+}
+
 /** The board's data, rebuilt only when the Sales copy (or the Training board's copy, for training-only) changed. */
 export async function salesData(): Promise<SalesResponse> {
   const [state, zoho, za, local] = await Promise.all([loadState(), (await kv()).findOne({ _id: "zoho_state" }, { projection: { version: 1 } }), (await kv()).findOne({ _id: "za_state" }, { projection: { refreshedAt: 1 } }), localVersion().catch(() => 0)]);

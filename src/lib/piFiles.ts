@@ -1,5 +1,6 @@
 import "server-only";
 import { db } from "./db";
+import { bump } from "./changes";
 import { booksApi } from "./quotations";
 import { fetchDetail } from "./zoho";
 
@@ -14,6 +15,8 @@ import { fetchDetail } from "./zoho";
 type Doc = { document_id?: string; file_name?: string };
 type SalesRow = { _id: string; id: string; kind: string; lmt?: string; row: Record<string, unknown> };
 const sales = async () => (await db()).collection<SalesRow>("salesDocs");
+/** A write into salesDocs: the kept copies (salesSync keptSalesDocs) and open tabs take it at once. */
+const salesChanged = () => bump("local");
 export const SO_ID = /^\d{6,25}$/;
 
 /** The PI (sales order) of an invoice: from our copy of the sales orders, else from the invoice in Zoho. */
@@ -114,6 +117,7 @@ async function putOnPi(soId: string, name: string, bytes: Uint8Array, type: stri
   form.append("attachment", new File([new Uint8Array(bytes)], name, { type }));
   await booksApi("POST", `/salesorders/${soId}/attachment`, {}, form);
   await (await sales()).updateOne({ _id: `salesorders:${soId}` }, { $set: { "row.has_attachment": true } });
+  await salesChanged();
 }
 
 /** Any file put on the invoice's PI in Zoho under its own name. */
@@ -143,14 +147,14 @@ export async function removePiFile(soId: string, docId: string): Promise<{ ok: t
   if (!docs.some((x) => String(x.document_id) === docId)) throw new Error("That file isn't on this PI any more. Refresh the page.");
   await booksApi("DELETE", `/salesorders/${so.id}/documents/${docId}`);
   const left = docs.length - 1;
-  if (!left) await (await sales()).updateOne({ _id: `salesorders:${so.id}` }, { $set: { "row.has_attachment": false } });
+  if (!left) { await (await sales()).updateOne({ _id: `salesorders:${so.id}` }, { $set: { "row.has_attachment": false } }); await salesChanged(); }
   return { ok: true, left };
 }
 
 /** The invoices made from this PI (same customer, not void). */
 async function invoicesOfPi(number: string, customerId: string): Promise<SalesRow[]> {
   const { piOf } = await import("./invoiceConverterRules");
-  return (await (await sales()).find({ kind: "invoices" }).toArray())
+  return (await (await import("./salesSync")).keptSalesDocs<SalesRow>())
     .filter((r) => r.kind === "invoices" && String(r.row.status ?? "") !== "void" && piOf(r.row.reference_number) === number && (!customerId || String(r.row.customer_id ?? "") === customerId));
 }
 
@@ -167,6 +171,7 @@ export async function setPiPo(soId: string, raw: unknown): Promise<{ po: string;
   if (!field?.customfield_id) throw new Error("This PI has no Purchase Order Number field in Zoho.");
   await booksApi("PUT", `/salesorder/${so.id}/customfields`, {}, { custom_fields: [{ customfield_id: field.customfield_id, value }] });
   await (await sales()).updateOne({ _id: `salesorders:${so.id}` }, value ? { $set: { "row.cf_purchase_order_number": value } } : { $unset: { "row.cf_purchase_order_number": "" } });
+  await salesChanged();
   const invoices = await invoicesOfPi(so.number, so.customerId);
   if (invoices.length) {
     const { setPoForPi } = await import("./invoiceConverter");

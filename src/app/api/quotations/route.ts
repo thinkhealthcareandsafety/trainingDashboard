@@ -129,9 +129,16 @@ async function recentSent(gone?: Span): Promise<Map<string, Last>> {
  */
 type Span = { ids: Set<string>; since: number };
 let zohoNow: { at: number; customers: Span; quotes: Span } | null = null;
+let zohoAsking: Promise<{ customers: Span; quotes: Span } | null> | null = null;
 const zohoTime = (t: unknown) => Date.parse(String(t ?? "").replace(/([+-]\d\d)(\d\d)$/, "$1:$2"));
 async function zohoLatest(): Promise<{ customers: Span; quotes: Span } | null> {
   if (zohoNow && Date.now() - zohoNow.at < 600_000) return zohoNow;
+  // Older than 10 minutes: answer with it and ask Zoho behind it (4 Dec: the list waited ~2.5 s on these two calls every
+  // 10 minutes). Only a server's very first look waits. One ask at a time.
+  zohoAsking ??= askZohoLatest().finally(() => (zohoAsking = null));
+  return zohoNow ?? zohoAsking;
+}
+async function askZohoLatest(): Promise<{ customers: Span; quotes: Span } | null> {
   try {
     const [c, e] = await Promise.all([
       zohoGet<{ contacts?: Record<string, unknown>[] }>("/contacts", { contact_type: "customer", filter_by: "Status.All", sort_column: "created_time", sort_order: "D", per_page: 200 }),
@@ -143,7 +150,7 @@ async function zohoLatest(): Promise<{ customers: Span; quotes: Span } | null> {
     return zohoNow;
   } catch (e) {
     console.error("[quotations] Zoho's latest customers / quotations:", e);
-    return null;
+    return zohoNow;
   }
 }
 const goneFrom = (s: Span | undefined, id: string, created: string) => Boolean(s && Date.parse(created) >= s.since && !s.ids.has(id));
@@ -152,12 +159,13 @@ const goneFrom = (s: Span | undefined, id: string, created: string) => Boolean(s
  * Each quotation's status now (owner, 30 Oct: "how would I know which is sent or declined or draft"): from the Sales
  * board's copy, synced hourly (salesSync.ts) — fresher than the Reports copy. Re-read only when that copy changed.
  */
-let quoteStatus: { v: number; map: Map<string, string> } | null = null;
+let quoteStatus: { v: string; map: Map<string, string> } | null = null;
 async function freshQuoteStatus(): Promise<Map<string, string>> {
-  const d = await db();
-  const v = Number((await d.collection<{ _id: string; version?: number }>("kv").findOne({ _id: "sales_state" }, { projection: { version: 1 } }))?.version ?? -1);
+  const { salesVersion, keptSalesDocs } = await import("@/lib/salesSync");
+  const v = await salesVersion();
   if (quoteStatus?.v === v) return quoteStatus.map;
-  const rows = await d.collection<{ _id: string; kind: string; row: Record<string, unknown> }>("salesDocs").find({ kind: "estimates" }, { projection: { "row.estimate_number": 1, "row.status": 1 } }).toArray();
+  // The server's kept Sales copy (4 Dec: was a fresh download of every quotation's status after each Sales sync).
+  const rows = (await keptSalesDocs<{ _id: string; kind: string; row: Record<string, unknown> }>()).filter((r) => r.kind === "estimates");
   quoteStatus = { v, map: new Map(rows.map((r) => [String(r.row?.estimate_number ?? ""), String(r.row?.status ?? "")])) };
   return quoteStatus.map;
 }
@@ -417,10 +425,15 @@ export async function GET(request: Request) {
     if (customerId) {
       if (!/^\d+$/.test(customerId)) return Response.json({ error: "Unknown customer" }, { status: 400 });
       const fromId = /^\d+$/.test(q.get("from") ?? "") ? q.get("from")! : null;
+      type Detail = { estimate?: { line_items?: Record<string, unknown>[]; custom_fields?: CF[] } };
+      // From a picked quotation, its own record is already the detail; else Zoho's newest, then its detail (started at once).
+      const listed: Promise<{ estimates?: Record<string, unknown>[]; detail?: Detail }> = fromId
+        ? zohoGet<{ estimate?: Record<string, unknown> }>(`/estimates/${fromId}`).then((r) => (r.estimate && String(r.estimate.customer_id) === customerId ? { estimates: [r.estimate], detail: r as Detail } : { estimates: [] }))
+        : zohoGet<{ estimates?: Record<string, unknown>[] }>("/estimates", { customer_id: customerId, sort_column: "date", sort_order: "D", per_page: 1 })
+          .then(async (r) => { const id = r.estimates?.[0]?.estimate_id; return { ...r, detail: id ? await zohoGet<Detail>(`/estimates/${id}`) : undefined }; });
       const [ct, list, h, mine, people, nt] = await Promise.all([
         zohoGet<{ contact?: Record<string, unknown> & { contact_persons?: Record<string, unknown>[]; billing_address?: { city?: string; state?: string } } }>(`/contacts/${customerId}`),
-        fromId ? zohoGet<{ estimate?: Record<string, unknown> }>(`/estimates/${fromId}`).then((r) => ({ estimates: r.estimate && String(r.estimate.customer_id) === customerId ? [r.estimate] : [] }))
-          : zohoGet<{ estimates?: Record<string, unknown>[] }>("/estimates", { customer_id: customerId, sort_column: "date", sort_order: "D", per_page: 1 }),
+        listed,
         histories(), zohoLatest().then((z) => recentSent(z?.quotes)), salespeople(), defaultNotesTerms(),
       ]);
       const c = ct.contact ?? {};
@@ -440,7 +453,7 @@ export async function GET(request: Request) {
       // `draftId`: their newest quotation is still a draft — the popup saves that one again instead of making another.
       let last: { id: string; status: string; number: string; date: string; lines: LastLine[]; salesperson: string | null; fields: Record<string, string>; draftId?: string } | null = null;
       if (e?.estimate_id) {
-        const d = await zohoGet<{ estimate?: { line_items?: Record<string, unknown>[]; custom_fields?: CF[] } }>(`/estimates/${e.estimate_id}`);
+        const d = list.detail ?? (await zohoGet<Detail>(`/estimates/${e.estimate_id}`));
         const cf = (api: string) => String(d.estimate?.custom_fields?.find((f) => f.api_name === api)?.value ?? "");
         last = {
           id: String(e.estimate_id), status: String(e.status ?? ""), number: String(e.estimate_number ?? ""), date: String(e.date ?? ""), salesperson: (e.salesperson_name as string) || null,

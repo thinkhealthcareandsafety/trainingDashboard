@@ -165,6 +165,8 @@ export function readChanged<T extends { _id: string }>(name: string, version?: s
 async function readChangedNow<T extends { _id: string }>(name: string, version?: string): Promise<T[]> {
   const col = (await db()).collection<T>(name);
   const hashes = await col.aggregate<{ _id: string; h: unknown }>([{ $project: { h: { $toHashedIndexKey: "$$ROOT" } } }]).toArray();
+  // No hashes: an empty collection (nothing to read), or a database without them (the tests' fake): read it as it is.
+  if (!hashes.length) return (await col.find({}).toArray()) as T[];
   // First read on this server: start from the pack (when there is one), so only what changed since comes down.
   let had = diffCache.get(name);
   if (!had) {

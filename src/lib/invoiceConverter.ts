@@ -1,5 +1,7 @@
 import "server-only";
 import { db } from "./db";
+import { readAll, readChanged } from "./cachedRead";
+import { bump } from "./changes";
 import { booksApi } from "./quotations";
 import { fetchDetail } from "./zoho";
 import { poInPdf, poKey } from "./poMatch";
@@ -28,6 +30,10 @@ type SalesRow = { _id: string; kind: string; id: string; lmt?: string; date?: st
 type Extras = { _id: string; lmt: string; eway: string | null; files: string[]; readAt: string; ewayFound?: string | null; /** Zoho's own e-way bill (made in Zoho), whose PDF Zoho gives: GET /ewaybills/{id}?accept=pdf. undefined = read before this was kept. */ ewayId?: string | null; /** Zoho's e-way bill status: "manually_generated" (made on the e-way bill website, only its number typed into Zoho) has no PDF in Zoho. */ ewayStatus?: string; /** Attachments opened and found to carry the invoice's PO number (owner, 25 Nov). */ poRead?: string[] };
 
 const sales = async () => (await db()).collection<SalesRow>("salesDocs");
+/** salesDocs as this server keeps it (4 Dec: was a 0.7–1.4 MB download per read on the slowed database). */
+const keptSales = async () => (await import("./salesSync")).keptSalesDocs<SalesRow>();
+/** A write into salesDocs: the kept copies (and open tabs) take it at once. */
+const salesChanged = () => bump("local");
 const extrasCol = async () => (await db()).collection<Extras>("invoiceExtras");
 
 /**
@@ -81,12 +87,19 @@ async function poByReading(r: SalesRow, docs: { document_id?: string; file_name?
 /** Every customer with their invoices; reads up to READ_BATCH full records from Zoho that aren't known yet. */
 export async function converterData(): Promise<{ customers: ConvCustomer[]; pending: number; scansDue: number }> {
   const poFolder = await import("./poFolder");
-  const signs = await signStates();
+  // The server's kept copies (cachedRead.ts), not a fresh download each time (4 Dec: 19.9 s a load on the slowed database —
+  // the Sales copy's invoices and PIs 1.4 MB, the customer names 0.3 MB): only what changed since comes down.
+  const [signs, customers, salesRows, kept] = await Promise.all([
+    signStates(),
+    readAll<{ contactId?: string; name?: string }>("zohoCustomers"),
+    keptSales(),
+    readChanged<Extras>("invoiceExtras"),
+  ]);
   // The customer's name as Zoho has it now (owner, 17 Nov: renamed customers, e.g. "JLL Mumbai" → "Jones Lang LaSalle …"):
   // invoices keep the name from when they were made, so the current one comes from the customers copy.
-  const names = new Map((await (await db()).collection<{ _id: string; name?: string }>("zohoCustomers").find({}, { projection: { name: 1 } }).toArray()).map((c) => [String(c._id), String(c.name ?? "")]));
-  const rows = (await (await sales()).find({ kind: "invoices" }).toArray()).filter((r) => r.kind === "invoices" && String(r.row.status ?? "") !== "void");
-  const extras = new Map((await (await extrasCol()).find({}).toArray()).map((e) => [e._id, e]));
+  const names = new Map(customers.docs.map((c) => [String(c.contactId ?? ""), String(c.name ?? "")]));
+  const rows = salesRows.filter((r) => r.kind === "invoices" && String(r.row.status ?? "") !== "void");
+  const extras = new Map(kept.map((e) => [e._id, e]));
   const fresh = (r: SalesRow) => { const e = extras.get(r.id); return e && e.lmt === (r.lmt ?? ""); };
   // Read the missing ones, newest first, a few per load.
   const todo = rows.filter((r) => wantsDetail(r) && !fresh(r)).sort((a, b) => String(b.row.date ?? "").localeCompare(String(a.row.date ?? "")));
@@ -107,10 +120,11 @@ export async function converterData(): Promise<{ customers: ConvCustomer[]; pend
     }
   }
   // PO PDFs found in WorkDrive; if that can't be read the page works as before.
-  const found = await (async () => {
+  const scan = await (async () => {
     await poFolder.matchNewKeys([...new Set(rows.map((r) => poKey(r.row.cf_purchase_order_number)).filter(Boolean))]);
-    return poFolder.poFiles();
-  })().catch((e) => { console.error(`[po folder] ${e instanceof Error ? e.message : e}`); return new Map<string, { id: string; name: string }[]>(); });
+    return poFolder.poScanSummary();
+  })().catch((e) => { console.error(`[po folder] ${e instanceof Error ? e.message : e}`); return null; });
+  const found = scan?.files ?? new Map<string, { id: string; name: string }[]>();
   const list = rows.map((r) => {
     const total = Number(r.row.total) || 0;
     const e = extras.get(r.id);
@@ -132,7 +146,7 @@ export async function converterData(): Promise<{ customers: ConvCustomer[]; pend
     };
   });
   // Every PI too (owner, 28 Nov), from our copy of Zoho's sales orders: its invoices go inside it on the page.
-  const pis = (await (await sales()).find({ kind: "salesorders" }).toArray())
+  const pis = salesRows
     .filter((r) => r.kind === "salesorders" && String(r.row.status ?? "") !== "void" && r.row.salesorder_number)
     .map((r) => {
       const po = poState(r.row.cf_purchase_order_number);
@@ -142,7 +156,7 @@ export async function converterData(): Promise<{ customers: ConvCustomer[]; pend
         po: po.label, poOk: po.ok, hasFiles: Boolean(r.row.has_attachment),
       };
     });
-  return { customers: groupByCustomer(list, pis), pending: list.filter((i) => i.pending).length, scansDue: await poFolder.picturesDue().catch(() => 0) };
+  return { customers: groupByCustomer(list, pis), pending: list.filter((i) => i.pending).length, scansDue: scan ? scan.due : await poFolder.picturesDue().catch(() => 0) };
 }
 
 /** One custom field on an invoice in Zoho (Zoho's spec: PUT /invoice/{id}/customfields, body { custom_fields: [...] }). */
@@ -162,6 +176,7 @@ export async function setEway(invoiceId: string, raw: unknown): Promise<{ eway: 
   if (!row) throw new Error("That invoice isn't in our copy yet. Sync, then try again.");
   await setInvoiceField(invoiceId, EWAY_FIELD, eway ?? "");
   await (await sales()).updateOne({ _id: `invoices:${invoiceId}` }, eway ? { $set: { "row.cf_e_way_bill_number": eway } } : { $unset: { "row.cf_e_way_bill_number": "" } });
+  await salesChanged();
   const col = await extrasCol();
   const had = await col.findOne({ _id: invoiceId });
   await col.replaceOne({ _id: invoiceId }, { lmt: had?.lmt ?? (wantsDetail(row) ? "" : row.lmt ?? ""), eway: had?.eway ?? null, ewayFound: eway, files: had?.files ?? [], readAt: had?.readAt ?? new Date().toISOString(), ...(had?.poRead ? { poRead: had.poRead } : {}) }, { upsert: true });
@@ -174,6 +189,7 @@ export async function setPoNumber(invoiceId: string, raw: unknown): Promise<{ po
   // Zoho's spec (invoices.yml, update_custom_fields_in_invoice): singular "invoice", body { custom_fields: [{ customfield_id, value }] }.
   await setInvoiceField(invoiceId, PO_FIELD, value);
   await (await sales()).updateOne({ _id: `invoices:${invoiceId}` }, value ? { $set: { "row.cf_purchase_order_number": value } } : { $unset: { "row.cf_purchase_order_number": "" } });
+  await salesChanged();
   const s = poState(value);
   return { po: s.label, ok: s.ok };
 }
@@ -183,7 +199,7 @@ export async function setPoNumber(invoiceId: string, raw: unknown): Promise<{ po
  * be the same for all the invoices that reference that PI"). An invoice with no PI is on its own.
  */
 export async function samePiInvoices(invoiceId: string): Promise<SalesRow[]> {
-  const rows = (await (await sales()).find({ kind: "invoices" }).toArray()).filter((r) => r.kind === "invoices" && String(r.row.status ?? "") !== "void");
+  const rows = (await keptSales()).filter((r) => r.kind === "invoices" && String(r.row.status ?? "") !== "void");
   const me = rows.find((r) => r.id === invoiceId);
   if (!me) return [];
   const pi = piOf(me.row.reference_number);
@@ -210,6 +226,7 @@ async function attachOne(invoiceId: string, lmt: string | undefined, name: strin
   const had = await col.findOne({ _id: invoiceId });
   await col.replaceOne({ _id: invoiceId }, { lmt: lmt ?? had?.lmt ?? "", eway: had?.eway ?? null, ewayFound: ewayFound ?? had?.ewayFound ?? null, files: [...(had?.files ?? []), name], readAt: had?.readAt ?? new Date().toISOString(), ...(had?.poRead ? { poRead: had.poRead } : {}) }, { upsert: true });
   await (await sales()).updateOne({ _id: `invoices:${invoiceId}` }, { $set: { "row.has_attachment": true } });
+  await salesChanged();
   return had;
 }
 

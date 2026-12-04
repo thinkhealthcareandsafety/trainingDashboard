@@ -167,12 +167,19 @@ export async function poLog(ids?: string[]): Promise<PoLog> {
 }
 
 /** How many scanned PDFs still wait to be read (the page then carries on by itself). */
-export const picturesDue = async () => (await (await scans()).find({}, { projection: { text: 0 } }).toArray()).filter((s) => s.look === "due").length;
+const scanList = async () => (await scans()).find({}, { projection: { text: 0 } }).toArray();
+export const picturesDue = async (list?: Scan[]) => (list ?? (await scanList())).filter((s) => s.look === "due").length;
+
+/** The Invoice Converter's load: the found PO PDFs and how many pictures are due, from one read of the log (4 Dec). */
+export async function poScanSummary(): Promise<{ files: Map<string, PoFile[]>; due: number }> {
+  const list = await scanList();
+  return { files: await poFiles(list), due: await picturesDue(list) };
+}
 
 /** For each PO key, the PDFs that carry it: the ones nearest the top first, the same file (name and size) once. */
-export async function poFiles(): Promise<Map<string, PoFile[]>> {
+export async function poFiles(all?: Scan[]): Promise<Map<string, PoFile[]>> {
   const out = new Map<string, PoFile[]>(), seen = new Set<string>();
-  const list = (await (await scans()).find({}, { projection: { text: 0 } }).toArray()).filter((s) => s.hits.length);
+  const list = (all ?? (await scanList())).filter((s) => s.hits.length);
   for (const s of list.sort((a, b) => a.depth - b.depth || a.name.localeCompare(b.name))) {
     for (const k of s.hits) {
       const same = `${k}|${s.name.toLowerCase()}|${s.size}`;
