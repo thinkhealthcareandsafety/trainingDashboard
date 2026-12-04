@@ -9,6 +9,13 @@ import type { ZItem } from "./zoho";
 import { type SsHit, ssCandidates, ssGuess } from "./sureshipStock";
 import { kvDoc } from "./cachedRead";
 
+/**
+ * The Sales copy as this server keeps it (salesSync keptSalesDocs): only what changed since comes down (4 Dec: the
+ * Logistics page read 0.2–1 MB of it from the slowed database per open, and 1.4 MB more every 30 minutes).
+ */
+type SalesDoc = { _id: string; id: string; kind: string; lmt?: string; row: Record<string, unknown> };
+const keptSales = async (kind: string) => (await (await import("./salesSync")).keptSalesDocs<SalesDoc>()).filter((r) => r.kind === kind);
+
 /*
  * Logistics Follow-ups, the server side (poIntake.ts has the rules). A purchase order is kept in `logiPos` with its PDF
  * (under 10 MB), the PDF's text, the items read off it (and what each was matched to), its customer, the quotation it
@@ -316,7 +323,7 @@ export type PoView = Omit<PoDoc, "pdf" | "text" | "lines"> & { lines: PoLineView
 /** Each PI's invoice numbers (an invoice's reference names its PI). */
 async function invoicesByPi(): Promise<Map<string, string[]>> {
   const { piOf } = await import("./invoiceConverterRules");
-  const rows = await (await db()).collection<{ kind: string; row: Record<string, unknown> }>("salesDocs").find({ kind: "invoices" }, { projection: { kind: 1, "row.reference_number": 1, "row.invoice_number": 1, "row.status": 1 } }).toArray();
+  const rows = await keptSales("invoices");
   const m = new Map<string, string[]>();
   for (const r of rows) {
     const pi = piOf(r.row.reference_number);
@@ -337,7 +344,7 @@ export function fyStart(today = new Date(Date.now() + 5.5 * 3600_000).toISOStrin
 type EstRow = { _id: string; id: string; lmt?: string; row: Record<string, unknown> };
 /** Our quotations by number (a PI's reference is its quote's number). */
 async function quotesByNumber(from: string): Promise<Map<string, EstRow>> {
-  const rows = await (await db()).collection<EstRow>("salesDocs").find({ kind: "estimates", "row.date": { $gte: from } }).toArray();
+  const rows = (await keptSales("estimates")).filter((r) => String(r.row.date ?? "") >= from) as unknown as EstRow[];
   return new Map(rows.map((r) => [String(r.row.estimate_number ?? ""), r]));
 }
 /**
@@ -357,7 +364,7 @@ export async function importZohoPis(force = false): Promise<number> {
   type SoRow = { id: string; row: Record<string, unknown> };
   // Every PI of the year; the PO number kept when it's a real one. A verbal one is kept too but never listed (poList), so
   // its quote isn't "waiting for PO".
-  const rows = (await (await db()).collection<SoRow>("salesDocs").find({ kind: "salesorders", "row.date": { $gte: from } }).toArray())
+  const rows = ((await keptSales("salesorders")).filter((r) => String(r.row.date ?? "") >= from) as SoRow[])
     .filter((r) => String(r.row.status ?? "") !== "void");
   const byNumber = await quotesByNumber(`${Number(from.slice(0, 4)) - 1}${from.slice(4)}`);
   const quoteOf = (r: SoRow) => { const q = byNumber.get(String(r.row.reference_number ?? "").trim()); return q ? { id: String(q.id), number: String(q.row.estimate_number ?? ""), made: false, sent: true, at: `${String(q.row.date ?? "").slice(0, 10)}T09:00:00.000Z`, by: "Zoho Books" } : undefined; };
@@ -373,7 +380,7 @@ export async function importZohoPis(force = false): Promise<number> {
     if (!id) continue;
     soItems.set(id, [...(soItems.get(id) ?? []), { productId: String(r["Product ID"] ?? ""), qty: Number(r["Quantity"]) || 0, sub: Number(String(r["Sub Total (BCY)"] ?? "").replace(/[^\d.]/g, "")) || 0 }]);
   }
-  const zItems = ((await k.findOne({ _id: "zoho_items" })) as { items?: ZItem[] } | null)?.items ?? [];
+  const zItems = ((await kvDoc<{ items?: ZItem[] }>("zoho_items")) as { items?: ZItem[] } | null)?.items ?? [];
   const training = itemSets(zItems).training;
   const names = new Map(zItems.map((i) => [i.id, i.name]));
   // Brought in before with no items (Analytics hadn't caught up): looked at again.
@@ -436,7 +443,8 @@ async function joinZohoTwins(): Promise<void> {
   const { poKey } = await import("./poMatch");
   const keys = new Set(open.map((d) => poKey(d.poNumber)).filter(Boolean));
   const qids = new Set(open.map((d) => d.quote?.id).filter((x): x is string => Boolean(x)));
-  const twins = (await col.find({ "source.kind": "zoho", pi: { $exists: true } }, { projection: { poNumber: 1, quote: 1, pi: 1, steps: 1, hidden: 1 } }).toArray())
+  // Only what's needed to match (4 Dec: every order's ticks too was 325 KB per open); the one picked is read whole below.
+  const twins = (await col.find({ "source.kind": "zoho", pi: { $exists: true } }, { projection: { poNumber: 1, "quote.id": 1 } }).toArray())
     .filter((z) => keys.has(poKey(z.poNumber)) || (z.quote?.id && qids.has(z.quote.id)));
   const used = new Set<string>();
   for (const d of open) {
@@ -449,17 +457,20 @@ async function joinZohoTwins(): Promise<void> {
     const pick = byPo.length === 1 ? byPo[0]
       : byPo.length > 1 ? (samePoQuote.length === 1 ? samePoQuote[0] : undefined)
       : byQuote.length === 1 && (!k || !poKey(byQuote[0].poNumber)) ? byQuote[0] : undefined;
-    if (!pick?.pi) continue;
+    if (!pick) continue;
     used.add(pick._id);
-    const set: Partial<PoDoc> = { pi: pick.pi, steps: { ...pick.steps, ...d.steps } };
-    if (!d.quote && pick.quote) set.quote = pick.quote;
+    const whole = await col.findOne({ _id: pick._id }, { projection: { pi: 1, steps: 1, quote: 1 } });
+    if (!whole?.pi) continue;
+    const set: Partial<PoDoc> = { pi: whole.pi, steps: { ...whole.steps, ...d.steps } };
+    if (!d.quote && whole.quote) set.quote = whole.quote;
     const res = await col.updateOne({ _id: d._id, pi: { $exists: false } }, { $set: set });
     if (res.modifiedCount) await col.deleteOne({ _id: pick._id, "source.kind": "zoho" });
   }
   // No order made from it (training-only lines, older, or not brought in yet): Zoho's PI list itself (our copy).
   const left = await col.find({ _id: { $in: open.map((d) => d._id) }, pi: { $exists: false }, customerId: { $exists: true } }, { projection: { pdf: 0, text: 0 } }).toArray();
   if (!left.length) return;
-  const sos = await (await db()).collection<{ id: string; row: Record<string, unknown> }>("salesDocs").find({ kind: "salesorders", "row.customer_id": { $in: [...new Set(left.map((d) => d.customerId!))] } }).toArray();
+  const custs = new Set(left.map((d) => d.customerId!));
+  const sos = (await keptSales("salesorders")).filter((r) => custs.has(String(r.row.customer_id ?? "")));
   for (const d of left) {
     const so = piAmong(d, sos.map((s) => ({ ...s.row, salesorder_id: s.id })), poKey);
     if (so) await attachPi(d, so);
@@ -829,7 +840,7 @@ export async function quotesFor(id: string): Promise<QuoteHit[]> {
   const d = await one(id);
   if (!d.customerId) return [];
   const from = new Date(Date.now() - 365 * 86_400_000).toISOString().slice(0, 10);
-  const rows = (await (await db()).collection<QuoteRow>("salesDocs").find({ kind: "estimates", "row.customer_id": d.customerId }).toArray())
+  const rows = ((await keptSales("estimates")).filter((r) => String(r.row.customer_id ?? "") === d.customerId) as unknown as QuoteRow[])
     .filter((r) => String(r.row.date ?? "") >= from && !/void/i.test(String(r.row.status ?? "")))
     .sort((a, b) => String(b.row.date ?? "").localeCompare(String(a.row.date ?? ""))).slice(0, 12);
   const quotes: QuoteForMatch[] = [];
