@@ -530,6 +530,17 @@ export async function runSync({ force = false, full = false, ...who }: { force?:
       log.salesError = e instanceof Error ? e.message : String(e);
       console.error(`[sales sync] failed: ${log.salesError}`);
     }
+    // The PI's Training Date in Zoho → the Training board (owner, 4 Dec: two-way, piTrainingDate.ts). Only when the copy
+    // moved since the last look (building the board costs CPU), and on its own: it never fails the sync.
+    try {
+      const snap = await getSnapshot();
+      if (snap && snap.version !== G.__thPiDatesAt) {
+        G.__thPiDatesAt = snap.version;
+        await (await import("./piTrainingDate")).pullPiDates(snap);
+      }
+    } catch (e) {
+      console.error(`[pi dates] failed: ${e instanceof Error ? e.message : e}`);
+    }
     // The reply checks and the training reminders stay hourly (live sync, 12 Nov): Zoho Mail has its own limits, and a
     // reminder doesn't need minute precision. On the full checks too.
     if (!fullDue && now - (state.mailAt ?? 0) < 60 * 60_000) return "done";
@@ -597,7 +608,7 @@ type Snapshot = {
   team: string[];
   derived: Map<string, unknown>;
 };
-const G = globalThis as unknown as { __thSnap?: Snapshot | null; __thSnapLoading?: Promise<Snapshot | null> | null };
+const G = globalThis as unknown as { __thSnap?: Snapshot | null; __thSnapLoading?: Promise<Snapshot | null> | null; __thPiDatesAt?: number };
 G.__thSnap = null; // a code reload (dev) rebuilds the in-memory copy
 
 async function readSnapshot(): Promise<Snapshot | null> {

@@ -142,6 +142,11 @@ async function handlePOST(request: Request) {
     if (body.collection === "cardEvents" && upserts.some((d) => d.kind === "set_training_date" && !d.revertedAt)) {
       after(() => import("@/lib/trainingReminders").then((m) => m.runTrainingReminders()).then(() => undefined, (e) => console.error(`[reminders] failed: ${e instanceof Error ? e.message : e}`)));
     }
+    // A training date saved or reverted on the board: its PI's Training Date in Zoho follows (owner, 4 Dec; piTrainingDate.ts).
+    if (body.collection === "cardEvents" && upserts.some((d) => d.kind === "set_training_date")) {
+      const dated = upserts.filter((d) => d.kind === "set_training_date").map((d) => ({ kind: "set_training_date" as const, cardIds: (d.cardIds as string[] | undefined) ?? [], by: String(d.by ?? "") }));
+      after(() => import("@/lib/piTrainingDate").then((m) => m.pushPiDates(dated)).then(() => undefined, (e) => console.error(`[pi dates] failed: ${e instanceof Error ? e.message : e}`)));
+    }
     return Response.json({ ok: true, upserted: upserts.length, deleted: deletes.length });
   } catch (e) {
     return Response.json({ error: e instanceof Error ? e.message : "Database error" }, { status: 502 });

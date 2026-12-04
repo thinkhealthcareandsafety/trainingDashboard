@@ -11,7 +11,7 @@ import { certificatePdf, sendCertificates } from "@/lib/portalCertSend";
 import { certFileName } from "@/lib/portalCertRules";
 import { passwordForEmail } from "@/lib/portalAuth";
 import { portalTemplates } from "@/lib/templateStore";
-import { declineLink, loginEmail, trainingLink } from "@/lib/portalEmail";
+import { declineLink, loginEmail, loginTemplateFor, trainingLink } from "@/lib/portalEmail";
 import { portalBase } from "@/lib/portalHost";
 import { upsertCoordinator } from "@/lib/quotations";
 import { sendMail } from "@/lib/zohoMail";
@@ -120,13 +120,16 @@ export async function GET(request: Request) {
     // A training quote emailed since the last hourly sync (owner, 12 Nov: "I added a new quote but don't see it").
     const quotes = [...synced, ...(await newerQuotes(new Set(docs.map((x) => String(x.doc?.estimate_id ?? "")))))].sort(byNewest);
     const ids = quotes.map((x) => x.id);
-    const [portal, co] = await Promise.all([
+    const [portal, co, ours] = await Promise.all([
       staffPortal(ids),
       d.collection<{ _id: string; coordinator?: { name: string; email: string; phone: string } }>("portalTrainings").find({ _id: { $in: ids } }, { projection: { coordinator: 1 } }).toArray(),
+      // Emailed from our Quotations page (the rest went straight from Zoho, without the login: owner, 4 Dec).
+      d.collection<{ _id: string }>("quotationsSent").find({ _id: { $in: ids }, sent: true }, { projection: { _id: 1 } }).toArray(),
     ]);
     const coordinators = new Map(co.map((p) => [p._id, p.coordinator ?? null]));
+    const fromHere = new Set(ours.map((s) => s._id));
     return Response.json({
-      quotes: quotes.map((x) => ({ ...x, coordinator: coordinators.get(x.id) ?? null, portal: portal.get(x.id) ?? null })),
+      quotes: quotes.map((x) => ({ ...x, coordinator: coordinators.get(x.id) ?? null, portal: portal.get(x.id) ?? null, fromZoho: loginTemplateFor(x.status, fromHere.has(x.id)) === "loginsent" })),
     });
   } catch (e) {
     return Response.json({ error: e instanceof Error ? e.message : "Couldn't read the training quotes" }, { status: 500 });
@@ -268,7 +271,9 @@ async function handlePOST(request: Request) {
       if (process.env.VERCEL_ENV !== "production") return Response.json({ error: "Only the live site sends email" }, { status: 409 });
       const email = t.coordinator.email.toLowerCase();
       const { password, undo } = await passwordForEmail(email, t.coordinator.name);
-      const m = loginEmail(await portalTemplates(), { name: t.coordinator.name, training: q.lines.map((l) => l.name).join(" + ") || "your training", number: q.number }, { link: trainingLink(portalBase(), q.number), email, password, ...(t.confirmed || t.rejected ? {} : { declineLink: declineLink(portalBase(), q.number, await declineKeyFor(id)) }) });
+      // A quotation emailed straight from Zoho reached them without the login: that email says so (owner, 4 Dec).
+      const ours = await (await db()).collection<{ _id: string; sent?: boolean }>("quotationsSent").findOne({ _id: id, sent: true }, { projection: { _id: 1 } });
+      const m = loginEmail(await portalTemplates(loginTemplateFor(q.status, Boolean(ours))), { name: t.coordinator.name, training: q.lines.map((l) => l.name).join(" + ") || "your training", number: q.number }, { link: trainingLink(portalBase(), q.number), email, password, ...(t.confirmed || t.rejected ? {} : { declineLink: declineLink(portalBase(), q.number, await declineKeyFor(id)) }) });
       try { await sendMail(FROM, { to: email, subject: m.subject, html: m.html }); } catch (e) { await undo().catch(() => undefined); throw e; }
       await markLoginSent(id);
       console.log(`[training-management] ${me.name} sent the Training Manager login for ${q.number}`);

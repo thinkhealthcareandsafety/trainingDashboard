@@ -23,7 +23,8 @@ const STATUS: Record<string, string> = { draft: "Draft", sent: "Sent", accepted:
 
 type Portal = { status: string; proposal: Proposal | null; history: Proposal[]; registered: number; loginSentAt: string | null; lastLogin: string | null; confirmed: { at: string; by: string; salesorderId: string; number: string; emailedAt?: string; zohoAt?: string; zohoBy?: string; board?: Board } | null; rejected: { at: string; by: string; reason: string; zoho: "declined" | "failed" } | null; attendance: { day: string; present: number }[] | null };
 type Board = { state: "scheduled" | "skipped" | "failed" | "notlive"; note: string; at: string; value?: string };
-type Quote = TrainingQuote & { portal: Portal | null };
+/** fromZoho: emailed straight from Zoho (not our Quotations page), so the client has no login yet (owner, 4 Dec). */
+type Quote = TrainingQuote & { portal: Portal | null; fromZoho?: boolean };
 type Person = { th: string; name: string; phone: string; email: string; source: "typed" | "excel" | "qr" | "walkin" | "coordinator"; addedAt: string; duplicate: boolean; present: string[] };
 
 const portalStatus = (x: Quote) => x.portal?.status ?? (x.coordinator ? "Login not sent" : "No coordinator");
@@ -337,7 +338,8 @@ function TrainingManagerCard({ x, onChanged }: { x: Quote; onChanged: () => void
   };
   const sendLogin = async () => {
     const again = Boolean(x.portal?.loginSentAt);
-    if (!window.confirm(`Send the Training Manager login to ${x.coordinator?.email}? It carries a fresh password (any earlier one stops working), unless they chose their own; then it only gives the link.`)) return;
+    const why = x.fromZoho ? " The email says their quotation was already sent and that they can accept it there (no quotation attached)." : "";
+    if (!window.confirm(`Send the Training Manager login to ${x.coordinator?.email}?${why} It carries a fresh password (any earlier one stops working), unless they chose their own; then it only gives the link.`)) return;
     setBusy("login"); setMsg("");
     const j = await post({ action: "sendlogin" });
     setBusy("");
@@ -351,6 +353,11 @@ function TrainingManagerCard({ x, onChanged }: { x: Quote; onChanged: () => void
         <p className={label}>Training Manager</p>
         <span className="text-[12.5px] text-muted">{portalStatus(x)}</span>
       </div>
+      {x.fromZoho && !p?.loginSentAt && (
+        <p className="mt-1.5 rounded-lg bg-medium-bg px-2.5 py-1.5 text-[13px] text-ink-2">
+          <span className="font-semibold text-ink">Sent from Zoho · no login yet.</span> {x.coordinator ? "Send login emails it, saying their quotation is waiting for them to accept there." : "Add the coordinator, then Send login: the email says their quotation is waiting for them to accept there."}
+        </p>
+      )}
       {editing ? (
         <form onSubmit={saveCo} className="mt-2 space-y-2">
           <input className={inputCls} placeholder="Coordinator's name" value={co.name} onChange={(e) => setCo({ ...co, name: e.target.value })} />

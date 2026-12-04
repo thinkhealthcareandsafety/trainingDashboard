@@ -17,6 +17,7 @@ import { DaysPicker } from "./DaysPicker";
 import { StepTracker, trainingSteps } from "./Steps";
 import { celebrate } from "@/lib/confetti";
 import { canRevert, isAdmin } from "@/lib/roles";
+import { okToChangePiDate, piDateLine } from "@/components/piDateNotice";
 
 export type BoardOptions = { typeOptions: string[]; sectorOptions: string[]; orgId?: string };
 type Cards = Map<string, CardView>;
@@ -955,6 +956,7 @@ function ScheduleBlock({ card, onSchedule, onComplete, busyOn, compact }: { card
       {s?.completed && (
         <p className="mt-1.5 text-[13px] text-muted">Completed by {s.completed.by} · {dateLong(s.completed.at)}</p>
       )}
+      {canEdit && piDateLine(card) && <p className="mt-1 text-[12px] text-muted">{piDateLine(card)}</p>}
       {/* No date yet (or to be decided): one small link to the popup instead of buttons (owner, 21 Oct). */}
       {canEdit && !postponing && (
         <button type="button" className="mt-1 text-[13px] font-semibold text-brand hover:underline" onClick={() => setPopup("schedule")}>Schedule training…</button>
@@ -1861,6 +1863,7 @@ export function CardModal({ card, cards, member, options, onClose, onReviewMerge
   useEffect(() => { setDraft(null); setError(""); setConfirmDelete(false); setPrompt(card.readyToSchedule); }, [card.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const schedule = (value: string, trainers?: string[], mode?: "change", cert?: CertChoice, people?: number) => {
+    if (!okToChangePiDate(card, value)) return;
     const evs = addCardEvents(trainingDateEvents(card, value, trainers, mode, cert, member.name, people));
     const ev = evs[evs.length - 1];
     if (!card.schedule) {

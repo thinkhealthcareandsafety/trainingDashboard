@@ -8,7 +8,7 @@ import { renderTemplate } from "./templateText";
  */
 
 export const PORTAL_VARS = ["name", "training", "number"] as const;
-export type PortalTemplate = { id: "box" | "login"; label: string; subject: string | null; body: string; note: string };
+export type PortalTemplate = { id: "box" | "login" | "loginsent"; label: string; subject: string | null; body: string; note: string };
 
 export const PORTAL_TEMPLATES: PortalTemplate[] = [
   {
@@ -21,7 +21,20 @@ export const PORTAL_TEMPLATES: PortalTemplate[] = [
     body: "Hello {name},\n\nYour Training Manager for {training} is ready. Sign in to propose the training date, confirm how many will attend and build your attendee list.\n\nWarm regards,\nThink Health Training Team",
     note: "Sent from learn@thinkhealth.in by Send login on the Trainings page, with a new password. The login box follows the message.",
   },
+  {
+    // Owner, 4 Dec: a training quotation emailed straight from Zoho reached the client without the login.
+    id: "loginsent", label: "Send login (quotation already sent from Zoho)", subject: "Accept your quotation {number} in your Think Health Training Manager",
+    body: "Hello {name},\n\nWe have already emailed you our quotation {number} for {training}. You can accept it in your Training Manager, then pick the training date, confirm how many will attend and build your attendee list there.\n\nIf you have any questions, just reply to this email.\n\nWarm regards,\nThink Health Training Team",
+    note: "Sent instead of the one above when the quotation was emailed from Zoho (not from our Quotations page), so it reached them without the login. No quotation attached. The login box follows the message.",
+  },
 ];
+
+/**
+ * Which Send login email (owner, 4 Dec): "loginsent" when the quotation already went to the client from Zoho (it's sent,
+ * accepted or so, and our Quotations page never emailed it), so the email says so instead of only offering the login.
+ */
+export const loginTemplateFor = (quoteStatus: string, emailedFromDashboard: boolean): "login" | "loginsent" =>
+  !emailedFromDashboard && !["draft", "pending_approval", ""].includes(quoteStatus.toLowerCase()) ? "loginsent" : "login";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const paragraphs = (s: string) => s.split(/\n{2,}/).map((p) => `<p style="margin:0 0 1em">${esc(p).replace(/\n/g, "<br>")}</p>`).join("");

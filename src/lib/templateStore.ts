@@ -123,10 +123,11 @@ export async function tsBankDetails(): Promise<string> {
 }
 
 /** The Training Manager login's wording (saved, or built in). */
-export async function portalTemplates(): Promise<{ subject: string; body: string; box: string }> {
+/** `which`: "login" (Send login), or "loginsent" when the quotation was already emailed from Zoho (owner, 4 Dec). */
+export async function portalTemplates(which: "login" | "loginsent" = "login"): Promise<{ subject: string; body: string; box: string }> {
   const saved = new Map((await (await col()).find({}).toArray()).filter((d) => d._id.startsWith("portal:")).map((d) => [d._id, d]));
-  const login = PORTAL_TEMPLATES.find((t) => t.id === "login")!, box = PORTAL_TEMPLATES.find((t) => t.id === "box")!;
-  return { subject: saved.get("portal:login")?.subject ?? login.subject!, body: saved.get("portal:login")?.body ?? login.body, box: saved.get("portal:box")?.body ?? box.body };
+  const login = PORTAL_TEMPLATES.find((t) => t.id === which)!, box = PORTAL_TEMPLATES.find((t) => t.id === "box")!;
+  return { subject: saved.get(`portal:${which}`)?.subject ?? login.subject!, body: saved.get(`portal:${which}`)?.body ?? login.body, box: saved.get("portal:box")?.body ?? box.body };
 }
 
 /** The certificate email's wording (saved, or built in). */

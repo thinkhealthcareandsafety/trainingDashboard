@@ -19,6 +19,7 @@ import { AedCardModal } from "./followups/AedModal";
 import { StatePill } from "./followups/FulfilCerts";
 import { useBoardCards } from "./followups/useBoards";
 import { datesInfo, istDay, reminderDays, reminderKey, reminderRecipients } from "@/lib/reminderPlan";
+import { okToChangePiDate } from "./piDateNotice";
 
 /*
  * The calendar (owner, 19 Oct): every training from the boards on its days — customer, training, who gives it — plus
@@ -527,7 +528,7 @@ function CalendarTrainingModal({ card, cards, fulfil, member, options, onClose }
   const s = card.schedule;
   const today = ymd(now);
   const busyOn = (dates: string[]) => busyTrainers(dates, cards, card.id);
-  const schedule = (value: string, trainers?: string[], mode?: "change", cert?: CertChoice, people?: number) => addCardEvents(trainingDateEvents(card, value, trainers, mode, cert, member.name, people));
+  const schedule = (value: string, trainers?: string[], mode?: "change", cert?: CertChoice, people?: number) => { if (okToChangePiDate(card, value)) addCardEvents(trainingDateEvents(card, value, trainers, mode, cert, member.name, people)); };
   const complete = () => {
     const [ev] = addCardEvents([{ cardIds: [card.id], kind: "complete_training", by: member.name }]);
     toast({ text: `${card.name} moved to Training completed`, actionLabel: "Undo", onAction: () => revertCardEvent(ev.id, member.name) });
@@ -748,7 +749,7 @@ function NewTraining({ date, member, cards, tabs, onClose }: { date: string; mem
   const missing = card ? scheduleMissing(days, chosen, people, cert) : ["pick the deal"];
   const valid = !missing.length;
   const save = () => {
-    if (!card || !valid) return;
+    if (!card || !valid || !okToChangePiDate(card, daysValue(days))) return;
     const evs = addCardEvents(trainingDateEvents(card, daysValue(days), chosen, undefined, cert, member.name, people.n));
     const ev = evs[evs.length - 1];
     toast({ text: `${card.name} moved to Training scheduled`, actionLabel: "Undo", onAction: () => revertCardEvent(ev.id, member.name) });
