@@ -2,7 +2,17 @@
 
 ## Latest: session 47, Fri 4 Dec 2026 — read this block first
 
-_Same rules as below._ **Not pushed yet** (waiting for the owner's "push"). 502 tests pass, `tsc` clean.
+_Same rules as below._ **Pushed:** `173c343` keep-warm + metaLite, `dc4330d` deploy trigger fix. 502 tests pass.
+
+**Checked live (4 Dec, 09:48–09:53 UTC):** this Vercel account posts a commit *status* (context "Vercel –
+training-dashboard"), not GitHub deployments, so the workflow listens to `status`. The after-deploy run worked: all 7
+routes answered `loaded` (~20 s each; each a **separate server**, so routes are separate functions; slowest piece "sales"
+~20 s, zohoSnapshot ~17 s). Two minutes later, first opens from the browser were still sales 9.1 s / converter 8.1 s /
+logistics 10.3 s, but a Zoho sync ran at that moment (09:50:23–09:50:53), so not conclusive; second opens 0.1–1.2 s.
+`/api/zoho/meta` 1.2 s first, 0.2 s after (was ~4.6 s). The 5-minute schedule hadn't started yet at 09:52. **Next:** read
+a few scheduled runs' logs (signed-in GitHub, job → raw log; most should say `already`; many `loaded` = Vercel keeps
+replacing servers) and time first opens when no sync is running. If Sales / Logistics stay slow right after a sync, the
+cost is the per-document hash list on the slowed database, not cold servers.
 
 1. **Keep-warm** (`src/lib/warm.ts`, `.github/workflows/keep-warm.yml`): GitHub calls 7 heavy routes (store, sales,
    invoice-converter, logistics-po, quotations, zoho/meta, accounts) with `?warm=1` + `Bearer CRON_SECRET` every 5 min,
