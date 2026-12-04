@@ -27,6 +27,14 @@ const PIECES = {
   invoiceExtras: () => readChanged("invoiceExtras"),
   sureship: () => kvDoc("sureship_ships"),
   accounts: async () => (await import("./accounts")).accountsBoard(),
+  // The Analytics copy's PI lines (Logistics' list: a PI of training items only isn't a shipment).
+  soItems: async () => (await import("./analytics/source")).copyTable("salesOrderItems"),
+  // The Zoho copy and both boards' trainings (every page loads /api/trainings in the background).
+  trainings: async () => {
+    const { getSnapshot } = await import("./zohoSync");
+    const snap = await getSnapshot();
+    if (snap) await (await import("./fulfilServer")).boardTrainings(snap);
+  },
 } satisfies Record<string, () => Promise<unknown>>;
 export type Piece = keyof typeof PIECES;
 
@@ -35,10 +43,11 @@ export const ROUTE_PIECES = {
   store: ["board"],
   sales: ["sales"],
   "invoice-converter": ["sales", "customers", "invoiceExtras"],
-  "logistics-po": ["sales", "items", "sureship"],
+  "logistics-po": ["sales", "items", "sureship", "soItems"],
   quotations: ["customers", "items", "sales"],
   "zoho/meta": ["customers"],
   accounts: ["accounts"],
+  trainings: ["trainings"],
 } as const satisfies Record<string, readonly Piece[]>;
 
 export type WarmResult = { warm: "already" | "loaded"; ms: number; parts?: Record<string, number | string> };

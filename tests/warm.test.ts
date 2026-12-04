@@ -54,7 +54,7 @@ test("two warm calls at once share one load of each piece", async () => {
 });
 
 test("every warmed route names only known pieces, and Accounts warms its own board", () => {
-  assert.deepEqual(Object.keys(ROUTE_PIECES).sort(), ["accounts", "invoice-converter", "logistics-po", "quotations", "sales", "store", "zoho/meta"]);
+  assert.deepEqual(Object.keys(ROUTE_PIECES).sort(), ["accounts", "invoice-converter", "logistics-po", "quotations", "sales", "store", "trainings", "zoho/meta"]);
   assert.deepEqual([...ROUTE_PIECES.accounts], ["accounts"]);
 });
 

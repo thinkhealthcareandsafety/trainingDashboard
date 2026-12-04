@@ -36,7 +36,7 @@ jobs:
             echo "::warning::CRON_SECRET is not set in this repository's Actions secrets — skipping."
             exit 0
           fi
-          for route in store sales invoice-converter logistics-po quotations zoho/meta accounts; do
+          for route in store sales invoice-converter logistics-po quotations zoho/meta accounts trainings; do
             (
               out=$(curl --silent --show-error --max-time 120 -w ' [%{http_code}, %{time_total} s]' \
                 -H "Authorization: Bearer $CRON_SECRET" "$SITE/api/$route?warm=1" 2>&1) || true

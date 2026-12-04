@@ -1,3 +1,4 @@
+import { ROUTE_PIECES, isWarmCall, warmUp } from "@/lib/warm";
 import { memberIdOf, unauthorized } from "@/lib/auth";
 import { ZOHO_ORG_ID, zohoConfigured } from "@/lib/zoho";
 import { getSnapshot, trainingsData } from "@/lib/zohoSync";
@@ -12,6 +13,7 @@ export const maxDuration = 300;
 // Overview: training invoices + open quotes / booked sales orders, from the Zoho copy in MongoDB — and the boards' own
 // trainings (Training board, AedSmartx), built from that copy and the change log: the targets, calendar and ticker use those.
 export async function GET(request: Request) {
+  if (isWarmCall(request)) return Response.json(await warmUp(ROUTE_PIECES.trainings)); // keep-warm (warm.ts): before sign-in
   if (!memberIdOf(request)) return unauthorized();
   if (!zohoConfigured()) {
     return Response.json({
