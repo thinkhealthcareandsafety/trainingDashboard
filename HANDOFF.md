@@ -61,8 +61,13 @@ converter 7.5, quotations 7.5, sales 8.1, logistics 8.1. Accounts first open **1
 server has it (was ~230 ms CPU every call); 11 s on a fresh server (not warmed: not in ROUTE_PIECES). Converter 8.2 s /
 logistics 9.8 s on first open two minutes after their warm-up ≈ their own warm load, so those requests reached other
 servers (the same routing question as before); 1.2 s / 0.0 s after. Logistics' list also reads Analytics
-`salesOrderItems` (`copyTable`), not in its pieces yet. **Then (not pushed yet):** pieces `soItems` (Logistics) and
-`trainings` (snapshot + `boardTrainings`); `/api/trainings` has the warm hook and is in keep-warm.yml's route list (8 routes).
+`salesOrderItems` (`copyTable`), not in its pieces yet. **Then (`dd9b872`, live ~10:55 UTC):** pieces `soItems` (Logistics)
+and `trainings` (snapshot + `boardTrainings`); `/api/trainings` in keep-warm.yml (8 routes). Warm run: all 8 `loaded`
+(accounts 1.7 s from the saved ids, trainings 10.6 s). Browser first opens right after: **trainings 8.7 s, logistics
+17.9 s** (warm-up didn't reach those servers), accounts 1.2 s, converter 4.0 s, sales 2.4 s. **Lesson:** the warm-up often
+misses the servers the team reaches; what reliably helps is a saved finished result any server can read (Sales board,
+Accounts service ids). Candidates for the same: the trainings answer (keyed on snapshot version + cardEvents fp + day)
+and Logistics' list.
 **Vercel CPU, measured (Usage + project Observability, read-only):** 1 h 51 min since 27 Nov; ~17–22 min per working day
 → ~5–8 h/month against the free **4 h**. Observability, last 12 h (4:04 am–4:04 pm IST): trainings 263 calls 60 s
 (228 ms each) · invoice-converter 3.4K 60 s (the DSC signer's 10 s poll, 24/7) · zoho/sync 441 52 s · changes 4K 52 s ·
