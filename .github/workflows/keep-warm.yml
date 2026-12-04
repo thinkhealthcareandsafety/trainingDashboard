@@ -1,0 +1,44 @@
+# Keeps the live dashboard's servers warm (owner OK'd, 4 Dec): the first open on a server Vercel just started took
+# 25–35 s while it loaded its copies of the data. Every 5 minutes in working hours, and right after each production
+# deploy, this calls the heavy pages with ?warm=1 (src/lib/warm.ts). A server that is already warm answers at once
+# without touching the database, so this costs almost nothing; a fresh one loads its copies before anyone opens it.
+# Vercel's free plan only allows a once-a-day cron, so GitHub does the calling (free for a public repository).
+#
+# Needs the same repository secret as zoho-sync.yml: CRON_SECRET.
+name: Keep warm
+
+on:
+  schedule:
+    # UTC. 03:00–14:55 UTC = 8:30 am–8:25 pm IST, Mon–Sat. GitHub may start these a few minutes late.
+    - cron: "*/5 3-14 * * 1-6"
+  deployment_status: {}
+  workflow_dispatch: {}
+
+concurrency:
+  group: keep-warm
+  cancel-in-progress: true
+
+jobs:
+  warm:
+    # After a deploy: only when Vercel says the production deployment is ready.
+    if: github.event_name != 'deployment_status' || (github.event.deployment_status.state == 'success' && startsWith(github.event.deployment.environment, 'Production'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Call the heavy pages
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          SITE: https://training-dashboard-zeta-ten.vercel.app
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "::warning::CRON_SECRET is not set in this repository's Actions secrets — skipping."
+            exit 0
+          fi
+          for route in store sales invoice-converter logistics-po quotations zoho/meta accounts; do
+            (
+              out=$(curl --silent --show-error --max-time 120 -w ' [%{http_code}, %{time_total} s]' \
+                -H "Authorization: Bearer $CRON_SECRET" "$SITE/api/$route?warm=1" 2>&1) || true
+              echo "$route: $out"
+            ) &
+          done
+          wait

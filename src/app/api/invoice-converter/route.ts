@@ -1,3 +1,4 @@
+import { isWarmCall, warmUp } from "@/lib/warm";
 import { signedInMember, unauthorized } from "@/lib/auth";
 import { canConvertInvoices, canPairDscSigner, isAdmin } from "@/lib/roles";
 import { partPdf, zohoEwayPdf, attachExtra, attachFoundPo, attachPdf, attachSigned, mergeAttachments, checkInvoiceSign, converterData, draftInvoiceSign, mergedInvoicePdf, removeExtra, setEway, setPoForPi, setSigner, signedInvoicePdf, signerOf, startInvoiceSign } from "@/lib/invoiceConverter";
@@ -88,6 +89,7 @@ async function signerCall(request: Request): Promise<Response | null> {
 }
 
 export async function GET(request: Request) {
+  if (isWarmCall(request)) return Response.json(await warmUp()); // keep-warm (warm.ts): before sign-in
   const fromSigner = await signerCall(request);
   if (fromSigner) return fromSigner;
   const me = await signedInMember(request);

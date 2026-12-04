@@ -1,3 +1,4 @@
+import { isWarmCall, warmUp } from "@/lib/warm";
 import { signedInMember, unauthorized } from "@/lib/auth";
 import { canConvertInvoices } from "@/lib/roles";
 import { accountsBoard, addNote, markInvoice, setFinance, setInvoiceFinance } from "@/lib/accounts";
@@ -16,6 +17,7 @@ const json = (body: unknown, status = 200) => Response.json(body, { status, head
 const ID = /^\d{6,25}$/;
 
 export async function GET(request: Request) {
+  if (isWarmCall(request)) return Response.json(await warmUp()); // keep-warm (warm.ts): before sign-in
   const me = await signedInMember(request);
   if (!me) return unauthorized();
   if (!canConvertInvoices(me)) return json({ error: "Not for your account" }, 403);

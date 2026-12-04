@@ -642,7 +642,8 @@ async function readSnapshot(): Promise<Snapshot | null> {
       readAll<ZohoLead>("zohoCustomers").then((r) => r.docs),
       // Only the documents that changed since this server last read them (cachedRead.ts readChanged, 3 Dec).
       readChanged<StoredDoc>("zohoDocs"),
-      (await col<StoredPayments>("zohoPayments")).find({}).toArray(),
+      // Payments too (4 Dec): all of them were downloaded again on every reload.
+      readChanged<StoredPayments>("zohoPayments"),
       kvDoc<{ items?: ZItem[] }>("zoho_items"),
       (await kv()).findOne({ _id: "zoho_users" }),
     ]);
@@ -805,4 +806,30 @@ export function metaData(s: Snapshot): { team: string[]; customers: string[] } {
     const uniq = (xs: string[]) => [...new Set(xs.filter(Boolean))].sort((a, b) => a.localeCompare(b));
     return { team: uniq(s.team), customers: uniq(s.customers.map((c) => c.name)) };
   });
+}
+
+const uniqSorted = (xs: (string | undefined)[]) => [...new Set(xs.filter((x): x is string => !!x))].sort((a, b) => a.localeCompare(b));
+const GM = globalThis as unknown as { __thMeta?: { key: string; data: { team: string[]; customers: string[] } } | null };
+
+/**
+ * The pickers' names without loading the whole Zoho copy (4 Dec: /api/zoho/meta took ~4.6 s, on every page, because each
+ * sync made getSnapshot reload every document's hash and all payments). Uses the snapshot when this server already has
+ * the current one; otherwise only the customers (kept copy, cachedRead.ts) and the team list. Starts a due page sync the
+ * same way getSnapshot does. Null: the first Zoho sync hasn't finished yet.
+ */
+export async function metaLite(): Promise<{ team: string[]; customers: string[]; error?: string } | null> {
+  const [state, local] = await Promise.all([loadState(), localVersion().catch(() => 0)]);
+  if (!state.syncedAt && !state.version) {
+    const snap = await getSnapshot(); // the very first sync
+    return snap ? { ...metaData(snap), error: snap.error } : null;
+  }
+  const retryOk = !state.attemptAt || Date.now() - state.attemptAt > RETRY_MS;
+  if (retryOk && liveSyncDue(state.syncedAt, await zohoCallsToday())) after(() => runSync({ trigger: "page" }).then(() => undefined, () => undefined));
+  const mem = G.__thSnap;
+  if (mem && mem.version === (state.version ?? 0) * 1_000_000 + local) return { ...metaData(mem), error: state.error };
+  const [{ docs, fp }, users] = await Promise.all([readAll<ZohoLead>("zohoCustomers"), (await kv()).findOne({ _id: "zoho_users" })]);
+  const team = (users?.team as string[] | undefined) ?? [];
+  const key = `${fp}|${team.join("\n")}`;
+  if (!fp || GM.__thMeta?.key !== key) GM.__thMeta = { key, data: { team: uniqSorted(team), customers: uniqSorted(docs.map((c) => c.name)) } };
+  return { ...GM.__thMeta.data, error: state.error };
 }

@@ -1,3 +1,4 @@
+import { isWarmCall, warmUp } from "@/lib/warm";
 import { after } from "next/server";
 import { withBump } from "@/lib/changes";
 import { COLLECTIONS, db, mongoConfigured, type CollectionName } from "@/lib/db";
@@ -20,6 +21,7 @@ type Doc = { id: string } & Record<string, unknown>;
 // GET: everything the team shares. Documents are stored with _id = our id. Calendar entries: only the member's own
 // (Admin, Shikha, Sumit and Ashish: everyone's — roles.ts).
 export async function GET(request: Request) {
+  if (isWarmCall(request)) return Response.json(await warmUp()); // keep-warm (warm.ts): before sign-in
   if (!memberIdOf(request)) return unauthorized();
   if (!mongoConfigured()) return Response.json({ enabled: false });
   try {

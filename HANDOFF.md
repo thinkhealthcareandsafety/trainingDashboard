@@ -1,6 +1,26 @@
 # Handoff — ThinkHealth Training Dashboard
 
-## Latest: session 46, Fri 4 Dec 2026 — read this block first
+## Latest: session 47, Fri 4 Dec 2026 — read this block first
+
+_Same rules as below._ **Not pushed yet** (waiting for the owner's "push"). 502 tests pass, `tsc` clean.
+
+1. **Keep-warm** (`src/lib/warm.ts`, `.github/workflows/keep-warm.yml`): GitHub calls 7 heavy routes (store, sales,
+   invoice-converter, logistics-po, quotations, zoho/meta, accounts) with `?warm=1` + `Bearer CRON_SECRET` every 5 min,
+   8:30 am–8:25 pm IST Mon–Sat, and on each successful Production `deployment_status`. Each route's GET starts with
+   `if (isWarmCall(request)) return Response.json(await warmUp())`. A warm server answers `already` with **no database
+   reads**; a fresh one loads the board collections, Zoho snapshot, Sales copy, invoiceExtras, sureship_ships,
+   piTrainingDates (Mongo only, no Zoho calls) and reports ms per piece. A failed piece is retried on the next call.
+2. **`/api/zoho/meta`** now uses `metaLite()` (zohoSync.ts): the current snapshot if this server has it, else only
+   `readAll("zohoCustomers")` + kv `zoho_users`; still starts a due page sync. `readSnapshot()` reads `zohoPayments`
+   with `readChanged` (was a full download on every reload).
+3. **After the push:** run "Keep warm" by hand in GitHub Actions, read the log (status + seconds per route), then time a
+   first open 15+ min after the last visit and right after a deploy; time `/api/zoho/meta` (aim < 1 s). If Vercel still
+   starts cold servers often, the ping can't help those (it only warms the servers it reaches).
+4. Still next: read the byte meter for a full day (from 5 Dec), then remove it (session 46 point 5).
+
+---
+
+## Earlier: session 46, Fri 4 Dec 2026
 
 _Same rules as below (push only on "push"; short plain replies; no secrets printed; no test data in cardEvents; repo
 PUBLIC: made-up data only in code/tests). After a push: **Ctrl+Shift+R**._
