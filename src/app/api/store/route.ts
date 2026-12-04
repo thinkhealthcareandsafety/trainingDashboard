@@ -1,7 +1,7 @@
 import { after } from "next/server";
 import { withBump } from "@/lib/changes";
 import { COLLECTIONS, db, mongoConfigured, type CollectionName } from "@/lib/db";
-import { readAll } from "@/lib/cachedRead";
+import { fingerprint, readAll } from "@/lib/cachedRead";
 import { memberIdOf, signedInMember, unauthorized } from "@/lib/auth";
 import { SERVER_KINDS, canEditEntry, canRevert, canSeeEntry, canWriteEvent, goodTrainingDate, isAdmin, missingCertFields } from "@/lib/roles";
 import { cascadeOf } from "@/lib/cascade";
@@ -23,6 +23,12 @@ export async function GET(request: Request) {
     if (!me) return unauthorized();
     // Each collection is downloaded from Mongo only when it changed (cachedRead.ts — the free cluster's 10 GB a week),
     // and `?v=` = the version the browser already has: nothing new → a one-line answer instead of everything (27 Oct).
+    // The fingerprints first (a few bytes each): when the browser already has this version, a server that just started
+    // answers without downloading the collections (4 Dec: 29 s on a fresh server for the 3.2 MB card log).
+    const known = new URL(request.url).searchParams.get("v");
+    const firstFps = await Promise.all(COLLECTIONS.map((c) => fingerprint(c).catch(() => "")));
+    const firstV = firstFps.every(Boolean) ? `${me.id}|${firstFps.join("|")}` : "";
+    if (firstV && known === firstV) return Response.json({ enabled: true, same: true, v: firstV });
     const out: Record<string, unknown> = { enabled: true };
     const fps: string[] = [];
     for (const c of COLLECTIONS) {
@@ -32,7 +38,7 @@ export async function GET(request: Request) {
     }
     // Calendar entries differ per member, so the version carries who it's for.
     const v = fps.every(Boolean) ? `${me.id}|${fps.join("|")}` : "";
-    if (v && new URL(request.url).searchParams.get("v") === v) return Response.json({ enabled: true, same: true, v });
+    if (v && known === v) return Response.json({ enabled: true, same: true, v });
     return Response.json({ ...out, v });
   } catch (e) {
     return Response.json({ enabled: true, error: e instanceof Error ? e.message : "Database error" }, { status: 502 });
