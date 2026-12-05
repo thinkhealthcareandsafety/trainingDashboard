@@ -49,7 +49,7 @@ small reads, 54 ms). 529 tests. **Next:** Mon 7 Dec read Vercel Usage daily CPU 
 Zoho quote + PDF (the page warns the PDF has old prices); Vercel 2FA; Total Supply Gmail + one test send; Accounts
 finance person live check together; certificate filter + wording; make the GitHub repo private; delete the CRM test deal.
 **Not tried yet:** saving a PO number on a PI whose invoice is already approved (setPoForPi rewrites the invoices too).
-**Ideas left:** Sign with DSC on a PI-only row; card scanner rules as photos come in.
+**Ideas left:** card scanner rules as photos come in. (DSC signing on a PI-only row: dropped by Jasmeet, 5 Dec.)
 
 **Test leftovers cleaned (5 Dec), details:** Zoho Quotation-24-002916 deleted; its portal record went via `?view` (410
 gone). Deleted by id from Mongo: logiPos TEST-FIN-001 + Performa-25-1287 rows, quotationsSent ×2, quoteEmailLog ×1, kv
