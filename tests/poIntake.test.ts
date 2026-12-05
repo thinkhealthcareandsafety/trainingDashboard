@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cpText, guessCustomer, poDateOf, poFromFileName, poLines, qtyRate, rankQuotes, stepOf, stockNote, stockState, tidyName, waitTone, waitingDays } from "../src/lib/poIntake";
+import { cpText, guessCustomer, matchingQuote, needsCustomerCheck, poDateOf, poFromFileName, poLines, qtyRate, rankQuotes, stepOf, stockNote, stockState, tidyName, waitTone, waitingDays } from "../src/lib/poIntake";
 
 // Made-up POs in the layouts seen in the PO folder (no real customer's PO goes in this public repo).
 
@@ -154,4 +154,22 @@ test("columns out of order, a PO printed twice, the qty taken for a row number",
 test("1 × 242 isn't 243; GST-inclusive amounts count", () => {
   assert.deepEqual(qtyRate([2, 1, 242, 243, 4208, 8416]), { qty: 2, rate: 4208, amount: 8416 });
   assert.deepEqual(qtyRate([1, 79000, 82950]), { qty: 1, rate: 79000, amount: 82950 });
+});
+
+test("an emailed PO waits for someone to confirm its customer; picked, Zoho and quote orders don't", () => {
+  const mail = { source: { kind: "mail" }, customerId: "1", customerHow: "gst" };
+  assert.equal(needsCustomerCheck(mail), true);
+  assert.equal(needsCustomerCheck({ ...mail, customerConfirmed: { at: "x", by: "Ashish" } }), false);
+  assert.equal(needsCustomerCheck({ ...mail, customerHow: "picked" }), false);
+  assert.equal(needsCustomerCheck({ ...mail, customerId: undefined }), false); // nothing to confirm: pick one first
+  assert.equal(needsCustomerCheck({ ...mail, quote: {} }), false); // already past it
+  assert.equal(needsCustomerCheck({ ...mail, source: { kind: "zoho" } }), false);
+  assert.equal(needsCustomerCheck({ ...mail, source: { kind: "upload" } }), true);
+});
+
+test("a quotation is used only when it clearly matches the PO; otherwise a new one is made", () => {
+  assert.equal(matchingQuote([{ id: "a", match: 0.8, found: 3 }, { id: "b", match: 0.4, found: 1 }])?.id, "a");
+  assert.equal(matchingQuote([{ id: "a", match: 0.5, found: 2 }]), null);
+  assert.equal(matchingQuote([{ id: "a", match: 0.7, found: 0 }]), null);
+  assert.equal(matchingQuote([]), null);
 });

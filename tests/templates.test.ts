@@ -70,6 +70,20 @@ test("each item paragraph reads as before: one or several items, with or without
   }
 });
 
+test("the PO's Performa email: clean wording, the PO number and total drop out when unknown, no dashes", async () => {
+  const { PI_TEMPLATES, PI_VARS, piEmail } = await import("@/lib/performaRules");
+  const t = PI_TEMPLATES.find((x) => x.id === "po")!;
+  assert.deepEqual([...templateProblems(t.subject, PI_VARS), ...templateProblems(t.body, PI_VARS)], []);
+  const v = { name: "Riya Mehta", number: "Performa-25-1", quote: "", training: "", dates: "", location: "", people: "", sign: "Warm regards,\nAshish" };
+  const full = piEmail(t, { ...v, po: "PO/77", total: "₹10,000" });
+  assert.equal(full.subject, "Performa Invoice Performa-25-1 against your PO PO/77");
+  assert.match(full.text, /^Dear Riya,\n\nThank you for your purchase order PO\/77\. .*which comes to ₹10,000\./);
+  const bare = piEmail(t, { ...v, total: "" });
+  assert.equal(bare.subject, "Performa Invoice Performa-25-1");
+  assert.match(bare.text, /purchase order\. Please find attached our Performa Invoice Performa-25-1 for the same\./);
+  assert.doesNotMatch(`${full.subject}\n${full.text}`, /[—–]| - /);
+});
+
 test("saved wording wins: the template's own key, item paragraphs on both companies, the rest built-in", () => {
   const q = SAMPLES[0];
   const o = { "quote:new": { subject: "For {company}", body: "{hi}\n\nShort.[ Until {valid}.]\n\n{topics}\n\n{sign}" }, "topic:aedPads": { body: "Pads: {items}." } };
@@ -100,7 +114,7 @@ test("route: who may read and change what", async () => {
   assert.equal((await call("GET", null)).status, 401);
   assert.equal((await call("GET", priyanka)).status, 403);
   const list = (await call("GET", ashish)).json.templates as Entry[];
-  assert.equal(list.length, 13 + 38 + 13 + 7 + 3 + 1 + 3 + 1 + 1 + 1); // + the Training Manager login's three (box, login, login when the quote went from Zoho), the Performa email, the certificate email, Total Supply's bank details
+  assert.equal(list.length, 13 + 38 + 13 + 7 + 3 + 1 + 3 + 1 + 1 + 1 + 1); // + the Training Manager login's three (box, login, login when the quote went from Zoho), the Performa emails (training, PO), the certificate email, Total Supply's bank details
   assert.equal(list.find((t) => t.key === "tspdf:bank")!.canEdit, false); // Admin only
   assert.equal(list.find((t) => t.key === "quote:new")!.canEdit, true);
   assert.equal(list.find((t) => t.key === "aed_onboarding:0")!.canEdit, false);

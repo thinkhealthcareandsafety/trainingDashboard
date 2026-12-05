@@ -47,6 +47,8 @@ export function OrdersView({ tabs, openFirst }: { tabs?: React.ReactNode; openFi
   const [error, setError] = useState("");
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<OrderStage | "">("");
+  // POs that came by email and have no PI yet (5 Dec, Jasmeet: see the emailed POs directly).
+  const [mailOnly, setMailOnly] = useState(false);
   const [hidden, setHidden] = useState(false);
   const [checking, setChecking] = useState(false);
   const [note, setNote] = useState("");
@@ -146,9 +148,11 @@ export function OrdersView({ tabs, openFirst }: { tabs?: React.ReactNode; openFi
     .sort((a, b) => b.date.localeCompare(a.date)), [data]);
   const counts = useMemo(() => { const c = new Map<OrderStage, number>(); for (const r of rows) c.set(r.stage, (c.get(r.stage) ?? 0) + 1); return c; }, [rows]);
   const s = q.trim().toLowerCase();
-  const shown = useMemo(() => rows.filter((r) => (!filter || r.stage === filter) && (!s || [r.po.customerName, r.po.poNumber, r.po.pi?.number, r.po.quote?.number, r.po.fileName, ...r.po.lines.map((l) => `${l.text} ${l.itemName ?? ""}`), ...r.po.ships.map((x) => x.tracking)].join(" ").toLowerCase().includes(s))), [rows, filter, s]);
+  const fromMail = (r: Row) => r.po.source.kind === "mail" && !r.po.pi;
+  const mailCount = useMemo(() => rows.filter(fromMail).length, [rows]);
+  const shown = useMemo(() => rows.filter((r) => (!filter || r.stage === filter) && (!mailOnly || fromMail(r)) && (!s || [r.po.customerName, r.po.poNumber, r.po.pi?.number, r.po.quote?.number, r.po.fileName, ...r.po.lines.map((l) => `${l.text} ${l.itemName ?? ""}`), ...r.po.ships.map((x) => x.tracking)].join(" ").toLowerCase().includes(s))), [rows, filter, mailOnly, s]);
   const [more, setMore] = useState(1);
-  useEffect(() => setMore(1), [filter, s]);
+  useEffect(() => setMore(1), [filter, mailOnly, s]);
   const PAGE = 80;
   const page = shown.slice(0, PAGE * more);
 
@@ -181,6 +185,12 @@ export function OrdersView({ tabs, openFirst }: { tabs?: React.ReactNode; openFi
           <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading} className="press h-10 shrink-0 rounded-full bg-surface px-4 text-[13px] font-semibold text-ink shadow-card hover:bg-surface-2 disabled:opacity-60" title="A PO that came another way (WhatsApp, hand delivery): PDF or photo">{uploading ? <Busy text="Reading…" /> : "+ Add a PO"}</button>
           <input ref={fileRef} type="file" accept="application/pdf,.pdf,image/jpeg,image/png,.jpg,.jpeg,.png" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void upload(f); }} />
         </>}
+        {data && (mailCount > 0 || mailOnly) && (
+          <button type="button" aria-pressed={mailOnly} onClick={() => setMailOnly(!mailOnly)} title={"POs that came to " + MAILBOX + " and have no PI yet"}
+            className={`press h-10 shrink-0 rounded-full px-4 text-[13px] font-semibold ${mailOnly ? "bg-brand-soft text-brand" : "bg-surface text-ink shadow-card hover:bg-surface-2"}`}>
+            From email <span className="num">{mailCount}</span>{mailOnly && <span aria-hidden> ×</span>}
+          </button>
+        )}
         <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted">
           {data?.mail.connected && (
             <span className="inline-flex items-center gap-1" title={`New POs are read from ${MAILBOX}`}>
@@ -219,7 +229,7 @@ export function OrdersView({ tabs, openFirst }: { tabs?: React.ReactNode; openFi
       )}
 
       {!data ? <Skeleton className="h-[420px]" /> : shown.length === 0 ? (
-        <p className="card p-6 text-[14px] text-muted">{s || filter ? "Nothing here." : `No orders yet. POs sent to ${MAILBOX} show here.`}</p>
+        <p className="card p-6 text-[14px] text-muted">{s || filter || mailOnly ? "Nothing here." : `No orders yet. POs sent to ${MAILBOX} show here.`}</p>
       ) : (
         <div ref={paneRef} className="lg:grid lg:grid-cols-[minmax(270px,330px)_minmax(0,1fr)] lg:gap-4" style={paneH ? { height: paneH } : undefined}>
           {(wide || !current) && (

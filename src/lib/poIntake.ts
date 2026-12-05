@@ -385,6 +385,21 @@ export function rankQuotes(quotes: QuoteForMatch[], poItemIds: string[], text: s
   }).sort((a, b) => b.match - a.match || b.date.localeCompare(a.date));
 }
 
+/*
+ * A PO from email (5 Dec, Jasmeet): the customer is confirmed by someone before a quote or PI is made ("we will know by
+ * the GST matching"). Picking or making the customer by hand is a confirmation; orders that came from Zoho or from a
+ * quotation already have theirs.
+ */
+export function needsCustomerCheck(o: { source: { kind: string }; customerId?: string; customerHow?: string; customerConfirmed?: unknown; quote?: unknown; pi?: unknown }): boolean {
+  return (o.source.kind === "mail" || o.source.kind === "upload") && Boolean(o.customerId) && !o.quote && !o.pi && o.customerHow !== "picked" && !o.customerConfirmed;
+}
+
+/** The quotation this PO answers, when one clearly does: the best match covers most of it (else a new one is made from the PO). */
+export function matchingQuote<T extends { match: number; found: number }>(ranked: T[]): T | null {
+  const best = ranked[0];
+  return best && best.match >= 0.6 && best.found > 0 ? best : null;
+}
+
 /* ---------------- Stock ---------------- */
 
 export type StockState = "service" | "ok" | "short" | "none" | "unknown";

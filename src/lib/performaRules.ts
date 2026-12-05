@@ -229,17 +229,22 @@ export function fieldsFromZoho(custom: { customfield_id?: unknown; value?: unkno
   return out;
 }
 
-/* ---------------- The Performa email (Templates → Performa emails; training only for now) ---------------- */
+/* ---------------- The Performa email (Templates → Performa emails: a training's, and a PO's from Logistics) ---------------- */
 
-export const PI_VARS = ["hi", "number", "quote", "training", "dates", "location", "people", "total", "sign"] as const;
-export type PiTemplate = { id: "training"; label: string; subject: string; body: string; note: string };
+export const PI_VARS = ["hi", "number", "quote", "po", "training", "dates", "location", "people", "total", "sign"] as const;
+export type PiTemplate = { id: "training" | "po"; label: string; subject: string; body: string; note: string };
 export const PI_TEMPLATES: PiTemplate[] = [{
   id: "training", label: "Performa for a training", subject: "Performa Invoice {number} · {training}",
   body: "{hi}\n\nThank you for confirming your training with us. Please find attached our Performa Invoice {number} (for quotation {quote}).\n\n[Training: {training}\n][On: {dates}\n][At: {location}\n][People: {people}\n]\nKindly arrange the payment as per the terms on the Performa, and share the payment details with us so we can lock in the date.\n\n{sign}",
   note: "Sent from the Trainings page with the Performa's PDF, to the training coordinator. The training's date, place and headcount fill in from what they proposed.",
+}, {
+  // 5 Dec, Jasmeet: from a PO that came by email, make the PI and send it from the Logistics page.
+  id: "po", label: "Performa for a purchase order", subject: "Performa Invoice {number}[ against your PO {po}]",
+  body: "{hi}\n\nThank you for your purchase order[ {po}]. Please find attached our Performa Invoice {number} for the same[, which comes to {total}].\n\nKindly arrange the payment as per the terms on the Performa and share the payment details with us. We'll go ahead with the order as soon as it's received.\n\n{sign}",
+  note: "Sent from Logistics → Orders with the Performa's PDF, to whoever sent the PO (you can change who before sending).",
 }];
 
-export type PiEmailVars = { name: string; number: string; quote: string; training: string; dates: string; location: string; people: string; total: string; sign: string };
+export type PiEmailVars = { name: string; number: string; quote: string; po?: string; training: string; dates: string; location: string; people: string; total: string; sign: string };
 
 /** The Performa email's subject and HTML, from the template's wording. */
 export function piEmail(t: { subject: string; body: string }, v: PiEmailVars): { subject: string; text: string } {

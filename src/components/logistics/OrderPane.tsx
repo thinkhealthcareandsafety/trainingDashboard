@@ -2,9 +2,9 @@
 
 import { useEffect, useState } from "react";
 import type { PoView } from "@/lib/poIntakeServer";
-import { PO_STEPS, orderShipState, orderStage, stepOf, stockNote, waitTone, waitingDays, type OrderStage, type PoStep } from "@/lib/poIntake";
+import { PO_STEPS, needsCustomerCheck, orderShipState, orderStage, stepOf, stockNote, waitTone, waitingDays, type OrderStage, type PoStep } from "@/lib/poIntake";
 import { zohoUrl } from "@/lib/zohoLinks";
-import { API, Busy, CustomerRow, Lines, QuoteAndPi, type Shared, ShipTo, field, mainBtn, post, when } from "./parts";
+import { API, Busy, CustomerRow, Lines, PiEmail, PoInFull, QuoteAndPi, type Shared, ShipTo, field, foundBy, mainBtn, post, when } from "./parts";
 import { SureshipTimeline } from "./SureshipTimeline";
 import { isNeedFinance, useFinancePick } from "../FinancePicker";
 
@@ -118,6 +118,13 @@ export function OrderPane({ po, canMake, needItems, items, onChange, sureshipUrl
         <FromPo po={po} />
       </div>
 
+      {/* The PO in full: the email, every detail read off it, the file on the page (5 Dec, Jasmeet) */}
+      {src.kind !== "zoho" && (
+        <Fold title="The PO" summary={[src.kind === "mail" ? src.subject || "Email" : "Added by hand", po.hasPdf ? po.fileName : "", po.ai?.state === "done" && po.ai.read?.lines.length ? po.ai.read.lines.length + " lines" : ""].filter(Boolean).join(" · ")} open={!po.pi}>
+          <PoInFull po={po} />
+        </Fold>
+      )}
+
       <Progress at={at} bad={stage === "attention"} />
 
       {/* The one thing to do now */}
@@ -171,6 +178,18 @@ function Next({ po, stage, canMake, act, busy }: { po: PoView; stage: OrderStage
 
   if (stage === "new") {
     if (!po.customerId) return card("amber", "Next: pick the customer", <p className="text-[13px] text-ink-2">Use “Pick the customer” at the top. Then their quotations show here.</p>);
+    // An emailed PO: someone checks the customer first (5 Dec, Jasmeet: "we will know by the GST matching").
+    if (needsCustomerCheck(po)) return card(po.customerHow === "gst" ? "brand" : "amber", "Next: confirm the customer", (
+      <>
+        <p className="text-[13px] text-ink-2">{foundBy(po)}</p>
+        {canMake && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => void act("confirm", { action: "confirmCustomer" })} disabled={!!busy} className={mainBtn}>{busy === "confirm" ? <Busy text="Saving…" /> : "Yes, it's " + (po.customerName ?? "them")}</button>
+            <span className="text-[12.5px] text-muted">Not them? Use “Pick the customer” at the top.</span>
+          </div>
+        )}
+      </>
+    ));
     return card("brand", po.quote ? "Next: make the PI" : "Next: pick their quotation, or make one from this PO", <QuoteAndPi po={po} canMake={canMake} act={act} busy={busy} />);
   }
 
@@ -181,6 +200,9 @@ function Next({ po, stage, canMake, act, busy }: { po: PoView; stage: OrderStage
     const last = [...PO_STEPS].reverse().find((s) => po.steps[s.key] && s.key !== "received");
     return card(tone === "red" ? "red" : tone === "amber" ? "amber" : "brand", `Next: ${label}${tone ? ` · waiting ${wait} days` : ""}`, (
       <>
+        {canMake && po.pi && !po.pi.emailed && po.source.kind !== "zoho" && (
+          <div className="flex flex-wrap items-center gap-2"><span className="text-[13px] text-ink-2">PI {po.pi.number} is made.</span><PiEmail po={po} act={act} busy={busy} main /></div>
+        )}
         {step === "address" && po.customerId && <ShipTo po={po} />}
         <StepForm key={step} step={step} label={label} po={po} busy={busy === `step:${step}`} onDone={(note) => void act(`step:${step}`, { action: "step", step, note })} />
         {last && <button type="button" onClick={() => void act(`step:${last.key}`, { action: "step", step: last.key, undo: true })} disabled={!!busy} className="text-[12.5px] font-medium text-muted underline-offset-2 hover:text-ink hover:underline">Undo “{last.label}”</button>}

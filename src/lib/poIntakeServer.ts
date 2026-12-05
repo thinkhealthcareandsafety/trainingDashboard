@@ -3,7 +3,7 @@ import { createHash } from "crypto";
 import { Binary } from "mongodb";
 import { db } from "./db";
 import { candidates, memoryKey, type CatalogItem, type Memory } from "./boq";
-import { type PoLine, type PoStep, type QuoteForMatch, type QuoteHit, type ShipLite, type StepMark, PO_STEPS, guessCustomer, lineId, poDateOf, poFromFileName, poLines, rankQuotes, shipmentsOf, stepOf } from "./poIntake";
+import { type PoLine, type PoStep, type QuoteForMatch, type QuoteHit, type ShipLite, type StepMark, PO_STEPS, guessCustomer, lineId, needsCustomerCheck, poDateOf, poFromFileName, poLines, rankQuotes, shipmentsOf, stepOf } from "./poIntake";
 import { type PoAi, customerByGstin } from "./poReadRules";
 import type { ZItem } from "./zoho";
 import { type SsHit, ssCandidates, ssGuess } from "./sureshipStock";
@@ -50,12 +50,16 @@ export type PoDoc = {
   customerName?: string;
   /** How the customer was found: by email, company domain, name on the PO, the GST number on it, or picked by someone. */
   customerHow?: "email" | "domain" | "name" | "gst" | "picked";
+  /** Someone checked the customer found for an email PO (5 Dec, Jasmeet: confirm, then quote and PI). */
+  customerConfirmed?: { at: string; by: string };
+  /** The email's own words (an emailed PO), read from po@ the first time someone opens it. */
+  emailText?: string;
   /** Claude's full reading of the PO (owner, 2 Dec): customer, GST number, items and prices, payment terms. */
   ai?: PoAi;
   lines: PoLine[];
   /** Case 1: our quotation it answers (picked); case 2: the quotation made from it. */
   quote?: { id: string; number: string; made: boolean; sent: boolean; at: string; by: string };
-  pi?: { id: string; number: string; at: string; by: string; poAttached: boolean };
+  pi?: { id: string; number: string; at: string; by: string; poAttached: boolean; emailed?: { at: string; by: string; to: string[] } };
   steps: Partial<Record<PoStep, StepMark>>;
   hidden?: StepMark;
   createdAt: string;
@@ -879,6 +883,7 @@ export async function pickQuote(id: string, estimateId: string, by: string): Pro
   if (d.pi) throw new Error(`The PI ${d.pi.number} is already made for this PO.`);
   const row = await (await db()).collection<QuoteRow>("salesDocs").findOne({ _id: `estimates:${estimateId}` });
   if (!row || String(row.row.customer_id) !== d.customerId) throw new Error("That quotation isn't this customer's.");
+  if (needsCustomerCheck(d)) throw new Error("Confirm the customer first.");
   // No lines read off the PO: the quote's items fill them.
   const lines = d.lines.length ? null : fromQuote(await quoteLines(estimateId, String(row.lmt ?? row.row.last_modified_time ?? "")));
   await (await pos()).updateOne({ _id: id }, { $set: { quote: { id: estimateId, number: String(row.row.estimate_number ?? ""), made: false, sent: String(row.row.status) !== "draft", at: now(), by }, ...(lines?.length ? { lines } : {}) } });
@@ -890,6 +895,7 @@ export async function makeQuote(id: string, send: boolean, me: { id: string; nam
   const { salespersonFor } = await import("./performa");
   const d = await one(id);
   if (!d.customerId) throw new Error("Pick the customer first.");
+  if (needsCustomerCheck(d)) throw new Error("Confirm the customer first.");
   if (d.quote) throw new Error(`${d.quote.number} is already this PO's quotation.`);
   const missing = d.lines.filter((l) => !l.itemId);
   if (!d.lines.length) throw new Error("No items on this PO yet. Add them first.");
@@ -970,6 +976,62 @@ export async function makePi(id: string, me: { id: string; name: string }, finan
     await (await pos()).updateOne({ _id: id }, { $unset: { piBusy: "" } } as never);
     throw e;
   }
+}
+
+/* ---------------- An emailed PO, start to finish (5 Dec, Jasmeet: see it, confirm the customer, quote, PI, send) ---------------- */
+
+/** The customer found for this PO is the right one. */
+export async function confirmCustomer(id: string, by: string): Promise<void> {
+  const d = await one(id);
+  if (!d.customerId) throw new Error("Pick the customer first.");
+  await (await pos()).updateOne({ _id: id }, { $set: { customerConfirmed: { at: now(), by } } });
+}
+
+/** The email the PO came in: who, when, subject and its words (read from po@ once, then kept). */
+export async function poEmail(id: string): Promise<{ from: string; subject: string; at: string; text: string } | null> {
+  const d = await (await pos()).findOne({ _id: id }, { projection: { pdf: 0, text: 0 } });
+  if (!d || d.source.kind !== "mail") return null;
+  const src = d.source;
+  let text = d.emailText;
+  if (text === undefined) {
+    const { mailContent } = await import("./zohoMail");
+    text = htmlText(await mailContent(PO_MAILBOX, src.folderId, src.messageId)).slice(0, 20_000);
+    await (await pos()).updateOne({ _id: id }, { $set: { emailText: text } });
+  }
+  return { from: src.from, subject: src.subject, at: src.at, text };
+}
+
+const inrText = (n: number) => "₹" + n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+
+/** The PI email, ready to check: to whoever sent the PO, Cc sales@, wording from Templates → "Performa for a purchase order". */
+export async function piEmailDraft(id: string, me: { id: string; name: string }): Promise<{ to: string[]; cc: string[]; subject: string; text: string; contacts: { name: string; email: string }[]; emailed: { at: string; by: string; to: string[] } | null; live: boolean }> {
+  const d = await one(id);
+  if (!d.pi) throw new Error("Make the PI first.");
+  const { booksApi, contactPeople } = await import("./quotations");
+  const { piEmail } = await import("./performaRules");
+  const { piTemplate, templateOverrides } = await import("./templateStore");
+  const { mergeCc, signature } = await import("./quoteEmails");
+  const so = ((await booksApi("GET", "/salesorders/" + d.pi.id)).salesorder ?? {}) as { total?: number; salesperson_name?: string };
+  const contacts = d.customerId ? (await contactPeople(d.customerId).catch(() => [])).filter((c) => c.email).map((c) => ({ name: c.name, email: c.email.toLowerCase() })) : [];
+  const sender = d.source.kind === "mail" ? d.source.from.toLowerCase() : "";
+  const to = sender ? [sender] : contacts.slice(0, 1).map((c) => c.email);
+  const who = contacts.find((c) => c.email === to[0])?.name ?? "";
+  const m = piEmail(await piTemplate("po"), {
+    name: who, number: d.pi.number, quote: d.quote?.number ?? "", po: d.poNumber, training: "", dates: "", location: "", people: "",
+    total: typeof so.total === "number" ? inrText(so.total) : "", sign: "Warm regards," + LF_MARK + signature(so.salesperson_name || me.name, await templateOverrides()),
+  });
+  return { to, cc: mergeCc(to, []), subject: m.subject, text: m.text, contacts, emailed: d.pi.emailed ?? null, live: process.env.VERCEL_ENV === "production" };
+}
+const LF_MARK = String.fromCharCode(10);
+
+/** Send the PI (Zoho attaches its PDF) and remember who it went to. */
+export async function emailPoPi(id: string, m: { to: string[]; cc: string[]; subject: string; text: string }, by: string): Promise<void> {
+  const d = await one(id);
+  if (!d.pi) throw new Error("Make the PI first.");
+  const { emailPerforma } = await import("./performa");
+  const { textToHtml } = await import("./performaRules");
+  await emailPerforma(d.pi.id, { to: m.to, cc: m.cc, subject: m.subject, body: textToHtml(m.text) });
+  await (await pos()).updateOne({ _id: id }, { $set: { "pi.emailed": { at: now(), by, to: m.to } } });
 }
 
 /** Forget the picked / made quotation (before a PI): pick another. A made one stays in Zoho. */

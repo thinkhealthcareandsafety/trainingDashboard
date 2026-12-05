@@ -96,7 +96,7 @@ function preview(e: Entry, subject: string, body: string, noExpiry: boolean, sav
     return { subject: m.subject, html: m.html };
   }
   if (e.group === "pi") {
-    const m = piEmail({ subject, body }, { name: "Riya Mehta", number: "Performa-25-1196", quote: SAMPLE.number, training: "CPR & AED Training", dates: "Fri, 4 Dec 2026, 10:00 am + Sat, 5 Dec 2026", location: "The Grand, Pune · Ballroom 2", people: "36", total: "₹45,000", sign: `Warm regards,\n${signature(SAMPLE.salesperson ?? "", saved)}` });
+    const m = piEmail({ subject, body }, { name: "Riya Mehta", number: "Performa-25-1196", quote: SAMPLE.number, po: "PO/2026/4471", training: "CPR & AED Training", dates: "Fri, 4 Dec 2026, 10:00 am + Sat, 5 Dec 2026", location: "The Grand, Pune · Ballroom 2", people: "36", total: "₹45,000", sign: `Warm regards,\n${signature(SAMPLE.salesperson ?? "", saved)}` });
     return { subject: m.subject, html: textHtml(m.text) };
   }
   if (e.key === "portal:certificate") {

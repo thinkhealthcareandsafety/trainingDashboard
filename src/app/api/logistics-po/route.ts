@@ -6,7 +6,7 @@ import { SURESHIP_URL, refreshShipments, saveSureship, sureshipInfo } from "@/li
 import { isLogisticsUser } from "@/lib/logistics";
 import { isPoStep } from "@/lib/poIntake";
 import {
-  addPoUpload, checkPoMail, createItemForLine, customerSearch, linkSs, newCustomerFor, ssChoices, dropQuote, hidePo, isDuePo, itemChoices, mailState, makePi, makeQuote, markStep,
+  addPoUpload, checkPoMail, confirmCustomer, createItemForLine, emailPoPi, piEmailDraft, poEmail, customerSearch, linkSs, newCustomerFor, ssChoices, dropQuote, hidePo, isDuePo, itemChoices, mailState, makePi, makeQuote, markStep,
   pickQuote, poList, poPdf, poText, orderQuotes, quoteRows, quotesFor, readPoAi, shipTo, startFromQuote, rereadPo, saveLine, savePoPicture, setCustomer, setPoNumber, suggestions,
 } from "@/lib/poIntakeServer";
 
@@ -26,9 +26,11 @@ export const maxDuration = 60;
  *  GET ?customerForm=1    — what the new-customer form needs (states, Zoho's Type / Sector choices)
  *  GET ?openQuotes=1     — the quotations with no order yet (Waiting for PO tab)
  *  GET ?quotes=<id>       — the customer's quotations, best match for this PO first
+ *  GET ?email=<id>        — the email an emailed PO came in (from, subject, when, its words)
+ *  GET ?piEmail=<id>      — the PI email to check before sending (to the PO's sender, Cc sales@)
  *  POST multipart file    — a PO added by hand
  *  POST { action: "sureship", email, password } — Admin saves SureShip's login; { action: "refreshShips" } — read SureShip now
- *  POST { action, id, … } — ssLink (itemId, ssId) | checkMail | customer | poNumber | line | createItem | pickQuote | dropQuote | makeQuote | makePi | newCustomer | step | hide | reread | picture
+ *  POST { action, id, … } — ssLink (itemId, ssId) | checkMail | customer | poNumber | line | createItem | pickQuote | dropQuote | makeQuote | makePi | confirmCustomer | emailPi | newCustomer | step | hide | reread | picture
  */
 
 const ID = /^po_[a-z0-9]{6,20}$/;
@@ -88,6 +90,16 @@ export async function GET(request: Request) {
     if (qid) {
       if (!ID.test(qid)) return json({ error: "Unknown PO" }, 400);
       return json({ quotes: await quotesFor(qid) });
+    }
+    const em = q.get("email");
+    if (em) {
+      if (!ID.test(em)) return json({ error: "Unknown PO" }, 400);
+      return json({ email: await poEmail(em) });
+    }
+    const pe = q.get("piEmail");
+    if (pe) {
+      if (!ID.test(pe)) return json({ error: "Unknown PO" }, 400);
+      return json(await piEmailDraft(pe, me));
     }
     const key = q.get("hidden") === "1" ? "hidden" : "list";
     if (listCache && listCache.key === key && Date.now() - listCache.at < LIST_MS) return json({ ...listCache.body, canMake: canConvertInvoices(me), sureship: { ...(listCache.body.sureship as object), canConnect: isAdmin(me) } });
@@ -198,6 +210,18 @@ export async function POST(request: Request) {
         return json({ ok: true });
       case "makeQuote":
         return json({ ok: true, ...(await makeQuote(id, b.send === true, me)) });
+      case "confirmCustomer":
+        await confirmCustomer(id, me.name);
+        return json({ ok: true });
+      case "emailPi": {
+        if (process.env.VERCEL_ENV !== "production") return json({ error: "Only the live site sends email" }, 409);
+        const { readPiEmailFields } = await import("@/lib/performaRules");
+        const m = readPiEmailFields(b);
+        if ("error" in m) return json({ error: m.error }, 400);
+        await emailPoPi(id, m, me.name);
+        console.log("[logistics po] " + me.name + " emailed the PI of " + id);
+        return json({ ok: true });
+      }
       case "makePi": {
         // No finance person known for the customer (owner, 2 Dec: required on PIs): 409 with what the box needs.
         const r = await makePi(id, me, b.finance);

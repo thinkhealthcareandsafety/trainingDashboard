@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { OpenQuote, PoLineView, PoView, SsChoice } from "@/lib/poIntakeServer";
 import type { QuoteHit } from "@/lib/poIntake";
-import { PO_STEPS, stockState } from "@/lib/poIntake";
+import { PO_STEPS, matchingQuote, stockState } from "@/lib/poIntake";
 import { zohoUrl } from "@/lib/zohoLinks";
 import { useSession } from "@/lib/session";
 import { isAdmin } from "@/lib/roles";
@@ -476,7 +476,8 @@ export function QuoteAndPi({ po, canMake, act, busy }: { po: PoView; canMake: bo
       setLoading(false);
       if (j.error) { setLoadErr(j.error); return; }
       setQuotes(j.quotes ?? []);
-      setPick((p) => p || (j.quotes?.[0] && j.quotes[0].match > 0 ? j.quotes[0].id : ""));
+      // The quotation that clearly matches the PO is picked; none matching = make a new one (5 Dec, Jasmeet).
+      setPick((p) => p || matchingQuote(j.quotes ?? [])?.id || "");
     }).catch(() => { if (!gone) { setLoading(false); setLoadErr("Couldn't read their quotations."); } });
     return () => { gone = true; };
   }, [wantQuotes, po._id, po.customerId, linesKey]);
@@ -487,8 +488,9 @@ export function QuoteAndPi({ po, canMake, act, busy }: { po: PoView; canMake: bo
       <div className="flex flex-wrap items-center gap-2 text-[13.5px]">
         <span className={label}>PI</span>
         <a href={zohoUrl("salesorder", po.pi.id)} target="_blank" rel="noreferrer" className="num font-semibold text-brand hover:underline">{po.pi.number}</a>
-        <span className="text-[12.5px] text-muted">made by {po.pi.by} · {when(po.pi.at)}{po.quote ? <> · from <a href={zohoUrl("estimate", po.quote.id)} target="_blank" rel="noreferrer" className="hover:underline">{po.quote.number}</a></> : null}</span>
+        <span className="text-[12.5px] text-muted">made by {po.pi.by} · {when(po.pi.at)}{po.quote ? <> · from <a href={zohoUrl("estimate", po.quote.id)} target="_blank" rel="noreferrer" className="hover:underline">{po.quote.number}</a></> : null}{po.pi.emailed ? <> · emailed to {po.pi.emailed.to.join(", ")} · {when(po.pi.emailed.at)}</> : null}</span>
         <span className={`rounded-full px-2.5 py-0.5 text-[12px] font-semibold ${po.pi.poAttached ? "bg-low-bg text-low" : "bg-medium-bg text-ink-2"}`}>{po.pi.poAttached ? "PO number and PDF on it" : "PO PDF not attached — add it in the Invoice Converter"}</span>
+        {canMake && po.source.kind !== "zoho" && <div className="w-full sm:pl-[94px]"><PiEmail po={po} act={act} busy={busy} /></div>}
       </div>
     );
   }
@@ -513,11 +515,12 @@ export function QuoteAndPi({ po, canMake, act, busy }: { po: PoView; canMake: bo
   if (!canMake) return <div className="flex items-center gap-2 text-[13.5px]"><span className={label}>Quotation</span><span className="text-muted">Not picked yet.</span></div>;
   if (!po.customerId) return <div className="flex items-center gap-2 text-[13.5px]"><span className={label}>Quotation</span><span className="text-muted">Pick the customer to see their quotations.</span></div>;
   const ready = po.lines.length > 0 && po.lines.every((l) => l.itemId);
+  const hit = quotes ? matchingQuote(quotes) : null;
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-baseline gap-2 text-[13.5px]">
         <span className={label}>Quotation</span>
-        <span className="text-[12.5px] text-muted">{loading ? <Busy text="Looking at their quotations…" /> : loadErr ? <span className="text-high">{loadErr}</span> : quotes && quotes.length ? "Did we quote them? Their quotations, closest to this PO first:" : "No quotation for them in the last year."}</span>
+        <span className="text-[12.5px] text-muted">{loading ? <Busy text="Looking at their quotations…" /> : loadErr ? <span className="text-high">{loadErr}</span> : quotes && quotes.length ? (hit ? "This quotation of theirs matches the PO:" : "None of their quotations matches this PO, so make a new one from it (or pick one below if it's there):") : "No quotation for them in the last year, so make one from this PO."}</span>
       </div>
       {quotes && quotes.length > 0 && (
         <ul className="space-y-1 sm:pl-[94px]">
@@ -535,9 +538,9 @@ export function QuoteAndPi({ po, canMake, act, busy }: { po: PoView; canMake: bo
         </ul>
       )}
       <div className="flex flex-wrap items-center gap-2 sm:pl-[94px]">
-        {quotes && quotes.length > 0 && <button type="button" onClick={() => void act("pickQuote", { action: "pickQuote", estimateId: pick })} disabled={!pick || !!busy} className={mainBtn}>{busy === "pickQuote" ? <Busy text="Saving…" /> : "This is the quotation"}</button>}
+        {quotes && quotes.length > 0 && <button type="button" onClick={() => void act("pickQuote", { action: "pickQuote", estimateId: pick })} disabled={!pick || !!busy} className={pick ? mainBtn : softBtn}>{busy === "pickQuote" ? <Busy text="Saving…" /> : "This is the quotation"}</button>}
         <span className="text-[12.5px] text-muted">{quotes && quotes.length > 0 ? "or" : ""} we didn&apos;t quote:</span>
-        <button type="button" onClick={() => void act("quote", { action: "makeQuote", send: false })} disabled={!ready || !!busy} className={softBtn} title={ready ? "A draft quotation in Zoho Books from this PO's items" : "Every line needs one of our items first"}>{busy === "quote" ? <Busy text="Making…" /> : "Make quotation from PO"}</button>
+        <button type="button" onClick={() => void act("quote", { action: "makeQuote", send: false })} disabled={!ready || !!busy} className={pick ? softBtn : mainBtn} title={ready ? "A draft quotation in Zoho Books from this PO's items" : "Every line needs one of our items first"}>{busy === "quote" ? <Busy text="Making…" /> : "Make a new quotation from this PO"}</button>
         <button type="button" onClick={() => { if (confirm("Make the quotation and email it to the customer from Zoho Books?")) void act("quoteSend", { action: "makeQuote", send: true }); }} disabled={!ready || !!busy} className={softBtn}>{busy === "quoteSend" ? <Busy text="Sending…" /> : "Make and email it"}</button>
         {!ready && <span className="text-[12.5px] text-muted">{po.lines.length ? "Match or make an item for every line first." : "Add the items first."}</span>}
       </div>
@@ -587,5 +590,123 @@ export function SureshipBar({ s, onDone }: { s: Sure; onDone: () => void }) {
       )}
       {msg && <p className="mt-2 text-[13px] text-high">{msg}</p>}
     </section>
+  );
+}
+
+/* ---------------- An emailed PO, in full (5 Dec, Jasmeet: "every detail in that PO and the PO attached") ---------------- */
+
+type PoMail = { from: string; subject: string; at: string; text: string };
+
+/** The email it came in, every detail read off it, and the file itself on the page. */
+export function PoInFull({ po }: { po: PoView }) {
+  const r = po.ai?.state === "done" ? po.ai.read : undefined;
+  const [mail, setMail] = useState<PoMail | null>(null);
+  const [mailErr, setMailErr] = useState("");
+  const [showMail, setShowMail] = useState(false);
+  const [showFile, setShowFile] = useState(!po.pi);
+  useEffect(() => {
+    if (!showMail || mail || po.source.kind !== "mail") return;
+    let gone = false;
+    void fetch(API + "?email=" + po._id, { cache: "no-store" }).then((x) => x.json()).then((j: { email?: PoMail | null; error?: string }) => {
+      if (gone) return;
+      if (j.error) setMailErr(j.error); else setMail(j.email ?? null);
+    }).catch(() => { if (!gone) setMailErr("Couldn't read the email."); });
+    return () => { gone = true; };
+  }, [showMail, mail, po._id, po.source.kind]);
+  const src = po.source;
+  const isImage = po.mime === "image/jpeg" || po.mime === "image/png";
+  const label = "w-[86px] shrink-0 text-[12.5px] font-medium text-muted";
+  return (
+    <div className="space-y-2 text-[13px]">
+      {src.kind === "mail" && (
+        <div className="space-y-1">
+          <p className="flex flex-wrap items-baseline gap-x-2"><span className={label}>Email</span><span className="font-semibold text-ink">{src.subject || "(no subject)"}</span><span className="text-muted">from {src.from} · {when(src.at)}</span>
+            <button type="button" onClick={() => setShowMail(!showMail)} aria-expanded={showMail} className="text-[12.5px] font-semibold text-brand hover:underline">{showMail ? "Hide its text" : "Read its text"}</button></p>
+          {showMail && <div className="whitespace-pre-wrap rounded-lg bg-surface-2/70 px-3 py-2 text-[12.5px] text-ink-2 sm:ml-[94px]">{mailErr ? <span className="text-high">{mailErr}</span> : mail ? (mail.text || "The email has no text of its own.") : <Busy text="Reading the email…" />}</div>}
+        </div>
+      )}
+      {r && (
+        <div className="space-y-1">
+          {(r.poNumber || r.poDate) && <p className="flex flex-wrap gap-x-2"><span className={label}>On the PO</span><span className="text-ink">{[r.poNumber && "No. " + r.poNumber, r.poDate && "dated " + r.poDate].filter(Boolean).join(", ")}</span></p>}
+          {r.buyer.address && <p className="flex gap-x-2"><span className={label}>Address</span><span className="min-w-0 whitespace-pre-wrap text-ink-2">{r.buyer.address}</span></p>}
+          {r.lines.length > 0 && (
+            <div className="overflow-x-auto sm:ml-[94px]">
+              <table className="w-full text-[12.5px]">
+                <thead><tr className="text-left text-muted"><th className="py-1 pr-3 font-medium">On the PO</th><th className="py-1 pr-3 text-right font-medium">Qty</th><th className="py-1 pr-3 text-right font-medium">Rate</th><th className="py-1 text-right font-medium">Amount</th></tr></thead>
+                <tbody>
+                  {r.lines.map((l, i) => (
+                    <tr key={i} className="border-t border-line/60 align-top">
+                      <td className="py-1 pr-3 text-ink">{l.description}</td>
+                      <td className="num py-1 pr-3 text-right text-ink-2">{l.qty ?? "—"}{l.unit ? " " + l.unit : ""}</td>
+                      <td className="num py-1 pr-3 text-right text-ink-2">{l.rate !== null ? inr(l.rate) : "—"}</td>
+                      <td className="num py-1 text-right text-ink-2">{l.amount !== null ? inr(l.amount) : "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+      {src.kind !== "zoho" && (
+        <div className="space-y-1">
+          <p className="flex flex-wrap items-baseline gap-x-2"><span className={label}>PO file</span><span className="min-w-0 truncate text-ink-2">{po.hasPdf ? po.fileName : "The order is written in the email itself"}</span>
+            {po.hasPdf && <button type="button" onClick={() => setShowFile(!showFile)} aria-expanded={showFile} className="text-[12.5px] font-semibold text-brand hover:underline">{showFile ? "Hide" : "Show here"}</button>}
+            <a href={po.hasPdf ? API + "?pdf=" + po._id : API + "?text=" + po._id} target="_blank" rel="noreferrer" className="text-[12.5px] font-semibold text-brand hover:underline">Open in a new tab ↗</a></p>
+          {po.hasPdf && showFile && (isImage
+            ? <img src={API + "?pdf=" + po._id} alt={"The PO: " + po.fileName} className="max-h-[70vh] w-full rounded-lg bg-surface-2 object-contain" />
+            : <iframe src={API + "?pdf=" + po._id} title={"The PO: " + po.fileName} className="h-[70vh] w-full rounded-lg border border-line bg-surface-2" />)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** How the customer was found, in words. */
+export function foundBy(po: PoView): string {
+  const g = po.ai?.state === "done" ? po.ai.read?.buyer.gstin : "";
+  if (po.customerHow === "gst") return "The GST number on the PO" + (g ? " (" + g + ")" : "") + " matches " + po.customerName + " in Zoho.";
+  if (po.customerHow === "email") return "Found by the sender's email. Check it's " + po.customerName + ".";
+  if (po.customerHow === "domain") return "Found by the sender's company email address. Check it's " + po.customerName + ".";
+  return "Found by the name on the PO. Check it's " + po.customerName + ".";
+}
+
+/** The PI email (5 Dec, Jasmeet: "then send PI"): to whoever sent the PO, Cc sales@; checked and changed before it goes. */
+export function PiEmail({ po, act, busy, main = false }: { po: PoView; act: Act; busy: string; main?: boolean }) {
+  type Draft = { to: string[]; cc: string[]; subject: string; text: string; contacts: { name: string; email: string }[]; live: boolean };
+  const [open, setOpen] = useState(false);
+  const [d, setD] = useState<Draft | null>(null);
+  const [to, setTo] = useState(""), [cc, setCc] = useState(""), [subject, setSubject] = useState(""), [text, setText] = useState("");
+  const [err, setErr] = useState("");
+  const load = async () => {
+    setOpen(true); setErr("");
+    const j = (await fetch(API + "?piEmail=" + po._id, { cache: "no-store" }).then((x) => x.json()).catch(() => ({ error: "Couldn't load the email." }))) as Draft & { error?: string };
+    if (j.error) { setErr(j.error); return; }
+    setD(j); setTo(j.to.join(", ")); setCc(j.cc.join(", ")); setSubject(j.subject); setText(j.text);
+  };
+  if (!po.pi) return null;
+  if (!open) {
+    return <button type="button" onClick={() => void load()} className={main ? mainBtn : softBtn}>{po.pi.emailed ? "Email the PI again" : "Email the PI to the customer"}</button>;
+  }
+  const add = (email: string) => { const now = to.split(/[,;\s]+/).filter(Boolean); if (!now.includes(email)) setTo([...now, email].join(", ")); };
+  return (
+    <div className="space-y-2 rounded-xl bg-surface px-3 py-3 shadow-card">
+      {err && <p className="text-[12.5px] text-high">{err}</p>}
+      {!d && !err && <Busy text="Getting the email ready…" />}
+      {d && (
+        <>
+          <label className="block text-[12.5px] text-muted">To<input className={field + " mt-1 w-full"} value={to} onChange={(e) => setTo(e.target.value)} /></label>
+          {d.contacts.length > 0 && <p className="flex flex-wrap gap-1.5 text-[12px]">{d.contacts.map((c) => <button key={c.email} type="button" onClick={() => add(c.email)} className="press rounded-full bg-surface-2 px-2.5 py-0.5 text-ink-2 hover:text-ink">+ {c.name || c.email}</button>)}</p>}
+          <label className="block text-[12.5px] text-muted">Cc<input className={field + " mt-1 w-full"} value={cc} onChange={(e) => setCc(e.target.value)} /></label>
+          <label className="block text-[12.5px] text-muted">Subject<input className={field + " mt-1 w-full"} value={subject} onChange={(e) => setSubject(e.target.value)} /></label>
+          <label className="block text-[12.5px] text-muted">Text<textarea className="mt-1 h-48 w-full rounded-lg border border-line bg-surface px-3 py-2 text-[13px] text-ink focus:border-brand focus:outline-none focus:ring-4 focus:ring-brand/15" value={text} onChange={(e) => setText(e.target.value)} /></label>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" disabled={!!busy || !d.live} onClick={() => void act("emailPi", { action: "emailPi", to, cc, subject, text }).then((j) => { if (j) setOpen(false); })} className={mainBtn}>{busy === "emailPi" ? <Busy text="Sending…" /> : "Send the PI"}</button>
+            <button type="button" onClick={() => setOpen(false)} className={softBtn}>Cancel</button>
+            <span className="text-[12px] text-muted">{d.live ? "Zoho Books sends it with the PI's PDF." : "Only the live site sends email."}</span>
+          </div>
+        </>
+      )}
+    </div>
   );
 }
