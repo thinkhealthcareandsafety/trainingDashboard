@@ -104,7 +104,13 @@ async function readParts(name: string, hit: Entry | undefined): Promise<NonNulla
   return { fp, byId };
 }
 
-const withoutId = (d: unknown) => { const { _id, ...rest } = d as { _id?: unknown }; void _id; return rest; };
+export const withoutId = (d: unknown) => { const { _id, ...rest } = d as { _id?: unknown }; void _id; return rest; };
+
+/** This server's parts of a collection at version `fp` (after readAll), for /api/store's "only what changed"; null if it has none. */
+export function keptParts(name: string, fp: string): NonNullable<Entry["parts"]> | null {
+  const e = cache.get(name);
+  return e && e.fp === fp && e.parts ? e.parts : null;
+}
 
 /** The collection's fingerprint, worked out by Mongo (a few bytes over the wire, ~20 ms). */
 export async function fingerprint(name: string): Promise<string> {

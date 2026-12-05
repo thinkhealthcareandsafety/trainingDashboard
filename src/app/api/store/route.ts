@@ -2,7 +2,8 @@ import { ROUTE_PIECES, isWarmCall, warmUp } from "@/lib/warm";
 import { after } from "next/server";
 import { withBump } from "@/lib/changes";
 import { COLLECTIONS, db, mongoConfigured, type CollectionName } from "@/lib/db";
-import { fingerprint, readAll } from "@/lib/cachedRead";
+import { fingerprint, keptParts, readAll, withoutId } from "@/lib/cachedRead";
+import { partsDelta, partsKey } from "@/lib/storeDelta";
 import { memberIdOf, signedInMember, unauthorized } from "@/lib/auth";
 import { SERVER_KINDS, canEditEntry, canRevert, canSeeEntry, canWriteEvent, goodTrainingDate, isAdmin, missingCertFields } from "@/lib/roles";
 import { cascadeOf } from "@/lib/cascade";
@@ -31,21 +32,40 @@ export async function GET(request: Request) {
     // and `?v=` = the version the browser already has: nothing new → a one-line answer instead of everything (27 Oct).
     // The fingerprints first (a few bytes each): when the browser already has this version, a server that just started
     // answers without downloading the collections (4 Dec: 29 s on a fresh server for the 3.2 MB card log).
-    const known = new URL(request.url).searchParams.get("v");
+    const params = new URL(request.url).searchParams;
+    const known = params.get("v");
+    // Card log ids this tab saved since its last pull (storeDelta.ts): their parts come back as the server has them.
+    const saved = (params.get("s") ?? "").split(",").filter(Boolean);
     const firstFps = await Promise.all(COLLECTIONS.map((c) => fingerprint(c).catch(() => "")));
     const firstV = firstFps.every(Boolean) ? `${me.id}|${firstFps.join("|")}` : "";
-    if (firstV && known === firstV) return Response.json({ enabled: true, same: true, v: firstV });
+    if (firstV && known === firstV && !saved.length) return Response.json({ enabled: true, same: true, v: firstV });
+    // What the browser already has, collection by collection (the same member's version only).
+    const [knownMe, ...knownFps] = (known ?? "").split("|");
+    const has = (i: number, fp: string) => knownMe === me.id && knownFps.length === COLLECTIONS.length && Boolean(fp) && knownFps[i] === fp;
     const out: Record<string, unknown> = { enabled: true };
+    const kept: string[] = [];
     const fps: string[] = [];
-    for (const c of COLLECTIONS) {
+    for (const [i, c] of COLLECTIONS.entries()) {
+      if (c !== "cardEvents" && firstFps[i] && has(i, firstFps[i])) { fps.push(firstFps[i]); kept.push(c); continue; }
       const { docs, fp } = await readAll<Record<string, unknown>>(c);
       fps.push(fp);
+      if (c === "cardEvents") {
+        // 5 Dec (Vercel CPU): only the parts that moved instead of the whole ~2.4 MB card log after every card save.
+        const parts = fp ? keptParts(c, fp) : null;
+        const p = params.get("p") ?? "";
+        if (parts && p && knownMe === me.id) {
+          if (has(i, fp) && !saved.length) { kept.push(c); continue; }
+          const delta = partsDelta(parts, p, saved, withoutId);
+          if (delta) { out.cardEventsDelta = delta; continue; }
+        }
+        if (parts) out.cardEventsParts = { p: partsKey(parts.fp), b: [...parts.byId.values()].map((e) => e.b) };
+      }
       out[c] = c === "entries" ? docs.filter((e) => canSeeEntry(me, e as unknown as CalendarEntry)) : docs;
     }
     // Calendar entries differ per member, so the version carries who it's for.
     const v = fps.every(Boolean) ? `${me.id}|${fps.join("|")}` : "";
-    if (v && known === v) return Response.json({ enabled: true, same: true, v });
-    return Response.json({ ...out, v });
+    if (v && known === v && !saved.length) return Response.json({ enabled: true, same: true, v });
+    return Response.json({ ...out, kept, v });
   } catch (e) {
     return Response.json({ enabled: true, error: e instanceof Error ? e.message : "Database error" }, { status: 502 });
   }

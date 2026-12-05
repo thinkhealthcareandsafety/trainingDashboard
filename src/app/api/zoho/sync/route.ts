@@ -1,7 +1,7 @@
 import { memberIdOf, signedInMember, unauthorized } from "@/lib/auth";
 import { mongoConfigured } from "@/lib/db";
 import { zohoConfigured } from "@/lib/zoho";
-import { forceSync, syncIfDue, syncStatus } from "@/lib/zohoSync";
+import { forceSync, syncHeartbeat, syncStatus } from "@/lib/zohoSync";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300; // a full check (9 am / 2 pm) takes about a minute
@@ -14,8 +14,7 @@ export async function GET(request: Request) {
   if (!memberIdOf(request)) return unauthorized();
   if (!zohoConfigured() || !mongoConfigured()) return Response.json({ enabled: false });
   try {
-    await syncIfDue(async () => (await signedInMember(request))?.name);
-    return Response.json({ enabled: true, ...(await syncStatus()) });
+    return Response.json({ enabled: true, ...(await syncHeartbeat(async () => (await signedInMember(request))?.name)) });
   } catch (e) {
     return Response.json({ enabled: true, error: e instanceof Error ? e.message : "Sync failed" }, { status: 502 });
   }

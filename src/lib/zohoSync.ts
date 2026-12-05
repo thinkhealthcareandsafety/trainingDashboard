@@ -726,16 +726,39 @@ export async function syncIfDue(who: () => Promise<string | undefined> = async (
 }
 
 export type SyncStatus = { syncedAt?: string; error?: string; due: boolean; running: boolean; nextAt: number };
+
+/**
+ * The sidebar's heartbeat in one go (5 Dec, Vercel CPU): the sync state's three small fields, the lock and today's call
+ * count, read once — runs the sync if it's due (then reads the status again), else answers from those reads. Was
+ * syncIfDue + syncStatus: the whole state document and the call count read twice on every heartbeat from every tab.
+ */
+export async function syncHeartbeat(who: () => Promise<string | undefined> = async () => undefined): Promise<SyncStatus> {
+  const store = await kv();
+  const [state, lock, calls] = await Promise.all([
+    store.findOne({ _id: "zoho_state" }, { projection: { syncedAt: 1, error: 1, attemptAt: 1 } }) as Promise<Pick<SyncState, "syncedAt" | "error" | "attemptAt"> | null>,
+    store.findOne({ _id: "zoho_sync_lock" }, { projection: { until: 1 } }),
+    zohoCallsToday(),
+  ]);
+  const retryOk = !state?.attemptAt || Date.now() - state.attemptAt > RETRY_MS;
+  if (retryOk && liveSyncDue(state?.syncedAt, calls)) {
+    await runSync({ trigger: "heartbeat", by: await who() });
+    return syncStatus();
+  }
+  return statusOf(state, lock, calls);
+}
+
+const statusOf = (state: Pick<SyncState, "syncedAt" | "error"> | null, lock: Record<string, unknown> | null, calls: number): SyncStatus => ({
+  syncedAt: state?.syncedAt,
+  error: state?.error ?? undefined,
+  due: liveSyncDue(state?.syncedAt, calls),
+  running: Number(lock?.until ?? 0) > Date.now(),
+  nextAt: nextLiveSync(state?.syncedAt),
+});
+
 /** Last successful sync, the next scheduled one, and whether one is running now. */
 export async function syncStatus(): Promise<SyncStatus> {
   const [state, lock, calls] = await Promise.all([loadState(), (await kv()).findOne({ _id: "zoho_sync_lock" }), zohoCallsToday()]);
-  return {
-    syncedAt: state.syncedAt,
-    error: state.error ?? undefined,
-    due: liveSyncDue(state.syncedAt, calls),
-    running: Number(lock?.until ?? 0) > Date.now(),
-    nextAt: nextLiveSync(state.syncedAt),
-  };
+  return statusOf(state, lock, calls);
 }
 
 const newestFirst = <T extends { date: string; createdAt: string }>(xs: T[]) => [...xs].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));

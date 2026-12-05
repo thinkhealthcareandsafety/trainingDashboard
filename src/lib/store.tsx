@@ -9,6 +9,7 @@ import { useSession } from "./session";
 import { boardsFor, ownsEntry } from "./roles";
 import { TEAM_CHANGED, watchChanges } from "./live";
 import { afterPage, bgFetch } from "./pageFirst";
+import { MAX_SAVED_IDS, applyPartsDelta, dropVersionPart, type PartsDelta } from "./storeDelta";
 
 // Calendar entries, announcements, members and the boards' change log are cached in the browser and, when the server
 // has MONGODB_URI configured, shared with the whole team through /api/store (only changed documents are sent).
@@ -176,13 +177,32 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const synced = useRef<Record<SharedName, Map<string, string>>>({
     entries: new Map(), announcements: new Map(), members: new Map(), cardEvents: new Map(),
   });
+  // The card log's parts as the server last sent them (storeDelta.ts): the next pull gets only the parts that moved.
+  const cardParts = useRef<{ p: string; partOf: Map<string, number> }>({ p: "", partOf: new Map() });
+  const cardEventsNow = useRef<CardEvent[]>([]);
+  useEffect(() => { cardEventsNow.current = cardEvents; }, [cardEvents]);
   const applyServer = useCallback((json: Record<string, unknown>) => {
+    const kept = new Set((json.kept as string[] | undefined) ?? []);
+    const delta = json.cardEventsDelta as PartsDelta | undefined;
     const docsOf = (c: SharedName): SharedDoc[] => (json[c] as SharedDoc[]) ?? [];
-    for (const c of SHARED) synced.current[c] = new Map(docsOf(c).map((d) => [d.id, JSON.stringify(d)]));
-    setEntries((json.entries as CalendarEntry[]) ?? []);
-    setAnnouncements((json.announcements as Announcement[]) ?? []);
-    setMembers((json.members as Member[]) ?? []);
-    setCardEvents((json.cardEvents as CardEvent[]) ?? []);
+    let cards: CardEvent[] | null = null;
+    if (delta) {
+      const next = applyPartsDelta(cardEventsNow.current, cardParts.current.partOf, delta);
+      cards = next.docs;
+      cardParts.current = { p: delta.p, partOf: next.partOf };
+    } else if (!kept.has("cardEvents")) {
+      cards = (json.cardEvents as CardEvent[]) ?? [];
+      const parts = json.cardEventsParts as { p: string; b: number[] } | undefined;
+      cardParts.current = parts ? { p: parts.p, partOf: new Map(cards.map((d, i) => [d.id, parts.b[i]])) } : { p: "", partOf: new Map() };
+    }
+    for (const c of SHARED) {
+      if (c === "cardEvents") { if (cards) synced.current[c] = new Map(cards.map((d) => [d.id, JSON.stringify(d)])); }
+      else if (!kept.has(c)) synced.current[c] = new Map(docsOf(c).map((d) => [d.id, JSON.stringify(d)]));
+    }
+    if (!kept.has("entries")) setEntries((json.entries as CalendarEntry[]) ?? []);
+    if (!kept.has("announcements")) setAnnouncements((json.announcements as Announcement[]) ?? []);
+    if (!kept.has("members")) setMembers((json.members as Member[]) ?? []);
+    if (cards) { cardEventsNow.current = cards; setCardEvents(cards); }
   }, []);
 
   useEffect(() => {
@@ -193,22 +213,33 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // the free database's weekly transfer limit). Cleared on every save, so a change the server refused still disappears
   // at the next pull.
   const version = useRef("");
+  // Card log ids saved since the last pull: the server sends their parts back as it has them (a refused save disappears).
+  const savedCards = useRef(new Set<string>());
   useEffect(() => {
     if (!hydrated || !verified) return;
     let stop = false;
     const pull = async (first: boolean) => {
       try {
-        const res = await bgFetch(`/api/store${version.current ? `?v=${encodeURIComponent(version.current)}` : ""}`, { cache: "no-store" });
+        const sent = [...savedCards.current];
+        const q = new URLSearchParams();
+        if (version.current) {
+          q.set("v", version.current);
+          if (cardParts.current.p) q.set("p", cardParts.current.p);
+          if (sent.length) q.set("s", sent.join(","));
+        }
+        const res = await bgFetch(`/api/store${q.size ? `?${q}` : ""}`, { cache: "no-store" });
         const json = await res.json();
         if (stop || !json.enabled || json.error || json.same) return;
         // Never overwrite edits that haven't reached the server yet.
         if (!first && (inflight.current > 0 || Date.now() - lastLocalChange.current < 5000)) return;
-        const hasData = SHARED.some((c) => ((json[c] as unknown[]) ?? []).length > 0);
+        const hasData = json.cardEventsDelta || (json.kept as string[] | undefined)?.length || SHARED.some((c) => ((json[c] as unknown[]) ?? []).length > 0);
         // First connect to an empty database: keep local data and let the push effects upload it.
         if (first && !hasData) setRemote(true);
         else {
           applyServer(json);
           version.current = typeof json.v === "string" ? json.v : "";
+          if (version.current) for (const id of sent) savedCards.current.delete(id);
+          else savedCards.current.clear();
           setRemote(true);
         }
       } catch {}
@@ -246,7 +277,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (!upserts.length && !deletes.length) return;
     inflight.current++;
     lastLocalChange.current = Date.now();
-    version.current = "";
+    // The next pull checks what was saved (5 Dec): card log ids by name (only their parts come back; too many → take it
+    // whole), any other collection whole — so a change the server refused still disappears.
+    if (c === "cardEvents") {
+      for (const d of upserts) savedCards.current.add(d.id);
+      for (const id of deletes) savedCards.current.add(id);
+      if (savedCards.current.size > MAX_SAVED_IDS) { version.current = ""; savedCards.current.clear(); }
+    } else version.current = dropVersionPart(version.current, SHARED.indexOf(c));
     fetch("/api/store", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ collection: c, upserts, deletes }) })
       .then((r) => {
         if (!r.ok) throw new Error(String(r.status));

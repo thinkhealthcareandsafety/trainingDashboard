@@ -25,6 +25,11 @@ be unpushed — run `git status` / `git log origin/master..` and push on "push".
   "CPR Training 50" still in Zoho CRM (can't reach CRM from here); the test email/login already went to
   thinkhealth.directory@gmail.com. Customer "dashboard testing" kept for tests.
 
+**Vercel CPU read 5 Dec (Sat, Usage → Fluid Active CPU, UTC days):** total 1 h 58 m / 4 h since 27 Nov. Daily: Nov 27
+~12.5 m, 28 ~7.5, 30 ~17.5, Dec 1 ~17, 2 ~21.5, **3 17m39s, 4 22m47s** (savings went live mid-day + ~7 deploys + warm-ups
++ live testing, so not a clean day), 5 26 s so far. Observability 12 h (Sat, quiet): 284 calls, ~20 s total. A clean
+working day (Mon 7 Dec) is still needed. Left: ~122 min until the cycle ends (~27 Dec) → must average ≤ ~8 min/working day.
+
 **Do first, in this order:**
 1. **Vercel CPU — decides what's next.** Read Observability (12 h) per route for Fri 4 Dec working hours vs the baseline
    in session 47b below (trainings 228 ms/call, quotations 200, store 77, changes 13, converter 18, zoho/sync 118), and
