@@ -24,6 +24,10 @@ deploy; saved finished answers in `packs` (Sales board, Accounts ids, Trainings,
 **Waiting on the owner** (ask only if relevant): pendrive wipe step; whether Zia's changed prices should also update the
 Zoho quote + PDF (the page still warns the PDF has old prices); Vercel 2FA; Total Supply Gmail + one test send; Accounts
 finance person live check together; certificate filter + wording; make the GitHub repo private.
+**Test leftovers cleaned (Jasmeet OK'd, 5 Dec):** Zoho Quotation-24-002916 ("dashboard testing", Shikha's login, CRM
+deal "CPR Training 50" left in CRM) deleted; its portal record went via `?view` (410 gone). Deleted by id from Mongo:
+logiPos TEST-FIN-001 + Performa-25-1287 rows, quotationsSent ×2, quoteEmailLog ×1, kv zia:Quotation-24-002915,
+logiQuoteLines ×1; bumped local/work. 002915, PIs 1286 / 1287 were already deleted in Zoho. "dashboard testing" kept.
 **Not tried yet:** saving a PO number on a PI whose invoice is already approved (setPoForPi rewrites the invoices too).
 **Ideas left (owner's list):** 12 Sign with DSC on a PI-only row; 14 card scanner rules as photos come in.
 
