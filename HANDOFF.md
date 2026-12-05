@@ -8,7 +8,7 @@ code/tests); Ctrl+Shift+R after a code push; patch with Edit / split-join (never
 scripts from the scratchpad with .env.local; keep-warm stays Mongo-only; any salesDocs write bumps "local". Any delete or
 write to live Zoho / Mongo: list it and ask first. "Write a message" = the Zoho Sprints block, every line [Jasmeet]._
 
-**State:** all code pushed and live (last code `09790be`; 523 tests, tsc, build pass). Last HANDOFF-only commits may
+**State:** all code pushed and live (last code `571f71a`; 530 tests, tsc, build pass). Last HANDOFF-only commits may
 be unpushed — run `git status` / `git log origin/master..` and push on "push".
 
 **Done 4–5 Dec (session 47):**
@@ -34,6 +34,22 @@ working day (Mon 7 Dec) is still needed. Left: ~122 min until the cycle ends (~2
 sends `p` = 128 part codes + `s` = ids it saved; server `partsDelta`; small collections `kept` when unchanged). Live: full
 2,521 KB (8,628 cards) → one moved part 23 KB, unchanged = one-line "same". zoho/sync GET = `syncHeartbeat` (one set of
 small reads, 54 ms). 529 tests. **Next:** Mon 7 Dec read Vercel Usage daily CPU (target ≤ ~8 min/working day).
+
+**Quote email templates, more human (pushed `571f71a`, 5 Dec, live; 530 tests, tsc, build pass):** Jasmeet: "more human
+like … more new templates for all items … changes dynamically".
+- Versions: any template or item paragraph may hold several ways of saying it, split by a line that says only `OR`
+  (templateText.ts `versionsOf` / `pickVersion`). Each quote gets one, picked from an FNV hash of `number:id`, so the same
+  quote always reads the same and different quotes vary. Saved wording on the Templates page wins and may use `OR` too;
+  the page previews every version.
+- Tones 7 → 13 (new: site, first, urgent, event, options "Budget friendly", checkin), main and Total Supply; TS_TEMPLATES
+  must keep the same ids in the same order as TEMPLATES (totalSupply.test.ts checks), no training / Think Health in TS.
+- Item kinds 17 → 36 (`topicOf` in quoteEmails.ts): training split (trainingCpr, FirstAid, Fire, Emergency, Wellbeing,
+  other), plus fireExtinguisher, fireFighting, smokeEscape, firstAidKit, medical, service, ambulance, spill,
+  breathAnalyser, screening, lockout, comms, signage, charges. Charges never name the subject unless they're all there is.
+- `suggestTemplate`: pads/battery only → repeat; ambulance / AED rental → event; else new.
+- Fixtures `tests/fixtures/quote-emails.json` + `topic-texts.json` were regenerated on purpose (now pretty-printed). If
+  wording changes again, regenerate deliberately; the dash test covers every version of every text.
+- Someone should open the email step on a live mixed quote + a training quote and read the wording.
 
 **Total Supply Gmail: working (checked 5 Dec, read-only):** connected; the owner sent a real one on 4 Dec evening and its PDF
 re-makes fine. Off the waiting list.
