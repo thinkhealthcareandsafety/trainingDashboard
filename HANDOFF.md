@@ -30,6 +30,11 @@ be unpushed — run `git status` / `git log origin/master..` and push on "push".
 + live testing, so not a clean day), 5 26 s so far. Observability 12 h (Sat, quiet): 284 calls, ~20 s total. A clean
 working day (Mon 7 Dec) is still needed. Left: ~122 min until the cycle ends (~27 Dec) → must average ≤ ~8 min/working day.
 
+**Pushed `d64f307` (5 Dec, live, checked):** /api/store sends only the card log parts that moved (storeDelta.ts: browser
+sends `p` = 128 part codes + `s` = ids it saved; server `partsDelta`; small collections `kept` when unchanged). Live: full
+2,521 KB (8,628 cards) → one moved part 23 KB, unchanged = one-line "same". zoho/sync GET = `syncHeartbeat` (one set of
+small reads, 54 ms). 529 tests. **Next:** Mon 7 Dec read Vercel Usage daily CPU (target ≤ ~8 min/working day).
+
 **Do first, in this order:**
 1. **Vercel CPU — decides what's next.** Read Observability (12 h) per route for Fri 4 Dec working hours vs the baseline
    in session 47b below (trainings 228 ms/call, quotations 200, store 77, changes 13, converter 18, zoho/sync 118), and
