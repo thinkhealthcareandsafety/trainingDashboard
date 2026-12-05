@@ -8,7 +8,7 @@ code/tests); Ctrl+Shift+R after a code push; patch with Edit / split-join (never
 scripts from the scratchpad with .env.local; keep-warm stays Mongo-only; any salesDocs write bumps "local". Any delete or
 write to live Zoho / Mongo: list it and ask first. "Write a message" = the Zoho Sprints block, every line [Jasmeet]._
 
-**State:** all code pushed and live (last code `e770925`; 533 tests, tsc, build pass). Last HANDOFF-only commits may
+**State:** all code pushed and live (last code `a4c8b30`; 534 tests, tsc, build pass). Last HANDOFF-only commits may
 be unpushed — run `git status` / `git log origin/master..` and push on "push".
 
 **Done 4–5 Dec (session 47):**
@@ -51,7 +51,7 @@ like … more new templates for all items … changes dynamically".
   wording changes again, regenerate deliberately; the dash test covers every version of every text.
 - Someone should open the email step on a live mixed quote + a training quote and read the wording.
 
-**Emailed POs on Logistics → Orders (pushed `e770925`, 5 Dec, live; 533 tests, tsc, build pass; NOT yet tested live):**
+**Emailed POs on Logistics → Orders (pushed `e770925` + fixes `a4c8b30`, 5 Dec, live; 534 tests, tsc, build pass; tested live up to the PI):**
 Jasmeet: see POs from po@ directly, every detail + the attached PO, confirm the customer (GST match), quote match or new, PI.
 - "From email" filter (po@ POs with no PI). "The PO" fold in `OrderPane` (`PoInFull` in logistics/parts.tsx): email
   subject/sender/time + "Read its text" (GET `?email=<id>` → `poEmail`, reads Zoho Mail once, kept as `emailText`),
@@ -61,7 +61,20 @@ Jasmeet: see POs from po@ directly, every detail + the attached PO, confirm the 
 - Quote: `matchingQuote` (best match ≥ 0.6 with items found) is pre-picked; otherwise "Make a new quotation from this PO" leads.
 - "Email the PI to the customer" (`PiEmail`; GET `?piEmail=<id>` → `piEmailDraft`, POST `emailPi` → `emailPoPi` →
   `emailPerforma`, live site only): To = PO sender, Cc sales@, template `pi:po` "Performa for a purchase order".
-- Live test when wanted: "+ Add a PO" with a made-up PDF on **dashboard testing only**, delete what it made (by id; snapshot first).
+- **Live test 5 Dec (Jasmeet OK'd; dashboard testing only; no email sent):** "+ Add a PO" with a made-up PDF
+  (TEST-PO-0512, 1 × Burn Cream ₹100). Worked: reading (number, date, line, total, terms; item matched), The PO fold
+  with the PDF inline, confirm step, "Make a new quotation from this PO" (no quote matched), PI with the PO attached and
+  the existing Test Finance contact, the PI email box filled (opened, cancelled). Made and then deleted by id (re-read
+  gone): Zoho PI Performa-25-1288, Quotation-24-002919; Mongo logiPos, salesDocs ×2, salesDetails ×2, quotationsSent,
+  logiQuoteLines; accountsFinance + zohoFinance for dashboard testing restored from a snapshot; bumped local/work.
+- **Fixed after the test (`a4c8b30`):** a customer named only like a PO label ("Buyer", "Bill To"…) is never guessed
+  (`PO_LABEL_WORDS` in poIntake.ts; it had picked the Zoho customer "Buyer"); after the page's own change the list is
+  built now (`?mine=1`, skips the 1-minute per-server copy and the saved list); confirm hint names "Change"; "No PO file
+  added yet" / "Started from a quotation" wording; PI email box full width; "Scan, reading…" only while the browser
+  will read it.
+- **Open:** the test PO was read by the free pattern reader, not Claude, with no error: check ANTHROPIC_API_KEY on Vercel
+  (project training-dashboard → Settings → Environment Variables). The po@ email path and "From email" weren't tested
+  live (Jasmeet chose not to email po@).
 
 **Finance person save, live-tested 5 Dec:** saving adds a Zoho contact person (designation Finance) on the CUSTOMER and
 our `accountsFinance`; the invoice in Zoho isn't changed. Worked. The test ran on "Test By Vaibhav" by mistake (a /test/i
