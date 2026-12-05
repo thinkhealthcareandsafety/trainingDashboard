@@ -8,7 +8,7 @@ code/tests); Ctrl+Shift+R after a code push; patch with Edit / split-join (never
 scripts from the scratchpad with .env.local; keep-warm stays Mongo-only; any salesDocs write bumps "local". Any delete or
 write to live Zoho / Mongo: list it and ask first. "Write a message" = the Zoho Sprints block, every line [Jasmeet]._
 
-**State:** all code pushed and live (last code `571f71a`; 530 tests, tsc, build pass). Last HANDOFF-only commits may
+**State:** all code pushed and live (last code `e770925`; 533 tests, tsc, build pass). Last HANDOFF-only commits may
 be unpushed — run `git status` / `git log origin/master..` and push on "push".
 
 **Done 4–5 Dec (session 47):**
@@ -50,6 +50,27 @@ like … more new templates for all items … changes dynamically".
 - Fixtures `tests/fixtures/quote-emails.json` + `topic-texts.json` were regenerated on purpose (now pretty-printed). If
   wording changes again, regenerate deliberately; the dash test covers every version of every text.
 - Someone should open the email step on a live mixed quote + a training quote and read the wording.
+
+**Emailed POs on Logistics → Orders (pushed `e770925`, 5 Dec, live; 533 tests, tsc, build pass; NOT yet tested live):**
+Jasmeet: see POs from po@ directly, every detail + the attached PO, confirm the customer (GST match), quote match or new, PI.
+- "From email" filter (po@ POs with no PI). "The PO" fold in `OrderPane` (`PoInFull` in logistics/parts.tsx): email
+  subject/sender/time + "Read its text" (GET `?email=<id>` → `poEmail`, reads Zoho Mail once, kept as `emailText`),
+  PO no./date/address, every line Claude read, the PDF/photo inline (iframe/img of `?pdf=`).
+- "Next: confirm the customer" (`needsCustomerCheck` in poIntake.ts; POST `confirmCustomer` → `customerConfirmed`);
+  picked/new customer counts as confirmed; `pickQuote` / `makeQuote` refuse until confirmed.
+- Quote: `matchingQuote` (best match ≥ 0.6 with items found) is pre-picked; otherwise "Make a new quotation from this PO" leads.
+- "Email the PI to the customer" (`PiEmail`; GET `?piEmail=<id>` → `piEmailDraft`, POST `emailPi` → `emailPoPi` →
+  `emailPerforma`, live site only): To = PO sender, Cc sales@, template `pi:po` "Performa for a purchase order".
+- Live test plan when wanted: Jasmeet doesn't want to email po@, so use "+ Add a PO" with a made-up PDF on
+  **dashboard testing only**, stop after the PI, delete what it made (by id; snapshot first).
+
+**Finance person save, live-tested 5 Dec:** saving adds a Zoho contact person (designation Finance) on the CUSTOMER and
+our `accountsFinance`; the invoice in Zoho isn't changed. Worked. The test ran on "Test By Vaibhav" by mistake (a /test/i
+search; should have been dashboard testing); its contact was deleted and re-checked, nothing left.
+
+**Test data rule (Jasmeet, 5 Dec):** tests only on "dashboard testing" (id 982417000023579010); delete only that test's
+data. Old test-looking data elsewhere is left for the owner: "Test By Vaibhav" (PIs 1112 invoiced, 1037, 1010, 748, quote
+002656), "Anantya Test" ×2 (PI 912 draft), "TH Test" (quote 002004), "Dashboard test 1", "test001 ex", "test bhy Alpha".
 
 **Total Supply Gmail: working (checked 5 Dec, read-only):** connected; the owner sent a real one on 4 Dec evening and its PDF
 re-makes fine. Off the waiting list.
