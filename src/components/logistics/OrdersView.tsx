@@ -57,8 +57,9 @@ export function OrdersView({ tabs, openFirst }: { tabs?: React.ReactNode; openFi
   const onPage = useRef(true);
   useEffect(() => () => { onPage.current = false; }, []);
 
-  const load = useCallback(async (look = true, fresh = false): Promise<void> => {
-    const r = await fetch(`${API}?${hidden ? "hidden=1&" : ""}${look ? "" : "look=0&"}${fresh ? "fresh=1" : ""}`, { cache: "no-store" }).catch(() => null);
+  // mine: right after a change made on this page, so the list is built now (not a server's kept copy from before it).
+  const load = useCallback(async (look = true, fresh = false, mine = false): Promise<void> => {
+    const r = await fetch(`${API}?${hidden ? "hidden=1&" : ""}${look ? "" : "look=0&"}${fresh ? "fresh=1&" : ""}${mine ? "mine=1" : ""}`, { cache: "no-store" }).catch(() => null);
     const j = (await r?.json().catch(() => null)) as (Data & { error?: string }) | null;
     if (!r?.ok || !j || j.error) { setError(j?.error ?? "Couldn't load the orders."); return; }
     setError("");
@@ -128,7 +129,7 @@ export function OrdersView({ tabs, openFirst }: { tabs?: React.ReactNode; openFi
     setChecking(false);
     if (j.error) { setError(String(j.error)); return; }
     setNote(Number(j.added) ? `${j.added} new PO${Number(j.added) === 1 ? "" : "s"} from ${MAILBOX}.` : `Nothing new in ${MAILBOX}.`);
-    await load(false);
+    await load(false, true, true);
   };
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
@@ -139,7 +140,7 @@ export function OrdersView({ tabs, openFirst }: { tabs?: React.ReactNode; openFi
     const j = (await r?.json().catch(() => null)) as { id?: string; error?: string } | null;
     setUploading(false);
     if (!r?.ok || j?.error) { setError(j?.error ?? "Couldn't add the PO."); return; }
-    await load(false);
+    await load(false, true, true);
     if (j?.id) setOpenId(j.id);
   };
 
@@ -260,7 +261,7 @@ export function OrdersView({ tabs, openFirst }: { tabs?: React.ReactNode; openFi
           {current && (
             <section className="card no-scrollbar overflow-y-auto lg:h-full" aria-label="The order">
               {!wide && <button type="button" onClick={() => setOpenId(null)} className="press m-3 mb-0 inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold text-brand hover:bg-brand-soft">← All orders</button>}
-              <OrderPane key={current.po._id} po={current.po} canMake={data.canMake} needItems={needItems} items={items} onChange={() => load(false)} sureshipUrl={data.sureship.url} />
+              <OrderPane key={current.po._id} po={current.po} canMake={data.canMake} needItems={needItems} items={items} onChange={() => load(false, true, true)} sureshipUrl={data.sureship.url} />
             </section>
           )}
         </div>

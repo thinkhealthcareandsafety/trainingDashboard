@@ -296,6 +296,9 @@ const FREE_MAIL = /@(gmail|yahoo|hotmail|outlook|live|rediffmail|icloud|proton|z
 const OUR = /thinkhealth/i;
 const CO_WORDS = new Set(["private", "pvt", "limited", "ltd", "llp", "india", "the", "co", "company", "corporation", "corp", "inc", "services", "service", "solutions", "solution", "technologies", "technology", "group", "and", "enterprises", "industries", "international", "systems", "infra", "projects", "hospital", "hospitals", "foundation", "trust"]);
 const nameWords = (s: string) => words(s).filter((w) => !CO_WORDS.has(w) && w.length > 1);
+/** Words every PO prints as labels (5 Dec test: a Zoho customer named "Buyer" was guessed from "Buyer:"): a name made
+ * only of these is never found on a PO by its words. */
+const PO_LABEL_WORDS = new Set(["buyer", "buyers", "bill", "billing", "ship", "shipping", "to", "from", "customer", "client", "consignee", "consignor", "supplier", "vendor", "seller", "purchaser", "party", "address", "delivery", "deliver", "invoice", "order", "purchase", "po", "details", "name", "contact", "total", "amount", "remarks", "terms", "payment", "date"]);
 
 /** Who sent the PO: the customer with the sender's email, else the same company domain, else the name on the PO. */
 /** Our own lines on a PO (we're its supplier): our name, address, GSTIN, people — never the customer. */
@@ -345,6 +348,7 @@ function bestByName(text: string, customers: CustomerLite[]): { id: string; name
     const w = [...new Set(nameWords(c.name))];
     if (!w.length || (w.length === 1 && w[0].length < 5)) continue;
     if (c.name === c.name.toLowerCase()) continue; // "good quality", "business": not company names
+    if (w.every((x) => PO_LABEL_WORDS.has(x))) continue; // "Buyer", "Bill To": labels on every PO, not a company
     if (!w.every((x) => have.has(x))) continue;
     // How many of its words, from the first, stand side by side on the PO ("Lalit Grand Palace" = 3).
     const all = nameWords(c.name);

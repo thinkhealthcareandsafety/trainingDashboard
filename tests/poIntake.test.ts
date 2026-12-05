@@ -173,3 +173,10 @@ test("a quotation is used only when it clearly matches the PO; otherwise a new o
   assert.equal(matchingQuote([{ id: "a", match: 0.7, found: 0 }]), null);
   assert.equal(matchingQuote([]), null);
 });
+
+test("a customer named like a PO label (Buyer, Bill To) is never guessed from the PO's words", () => {
+  const customers = [{ id: "9", name: "Buyer" }, { id: "8", name: "Bill To" }, { id: "1", name: "Acme Hotels Private Limited" }];
+  const po = "PURCHASE ORDER\nPO No: X-1\nBuyer:\nSomeone Else\nBill To: Pune\nTotal 100";
+  assert.equal(guessCustomer("", po, customers), null);
+  assert.deepEqual(guessCustomer("", po + "\nAcme Hotels Pvt Ltd", customers), { id: "1", name: "Acme Hotels Private Limited", how: "name" });
+});

@@ -650,9 +650,9 @@ export function PoInFull({ po }: { po: PoView }) {
       )}
       {src.kind !== "zoho" && (
         <div className="space-y-1">
-          <p className="flex flex-wrap items-baseline gap-x-2"><span className={label}>PO file</span><span className="min-w-0 truncate text-ink-2">{po.hasPdf ? po.fileName : "The order is written in the email itself"}</span>
+          <p className="flex flex-wrap items-baseline gap-x-2"><span className={label}>PO file</span><span className="min-w-0 truncate text-ink-2">{po.hasPdf ? po.fileName : src.kind === "mail" ? "The order is written in the email itself" : "No PO file added yet"}</span>
             {po.hasPdf && <button type="button" onClick={() => setShowFile(!showFile)} aria-expanded={showFile} className="text-[12.5px] font-semibold text-brand hover:underline">{showFile ? "Hide" : "Show here"}</button>}
-            <a href={po.hasPdf ? API + "?pdf=" + po._id : API + "?text=" + po._id} target="_blank" rel="noreferrer" className="text-[12.5px] font-semibold text-brand hover:underline">Open in a new tab ↗</a></p>
+            {(po.hasPdf || src.kind === "mail") && <a href={po.hasPdf ? API + "?pdf=" + po._id : API + "?text=" + po._id} target="_blank" rel="noreferrer" className="text-[12.5px] font-semibold text-brand hover:underline">Open in a new tab ↗</a>}</p>
           {po.hasPdf && showFile && (isImage
             ? <img src={API + "?pdf=" + po._id} alt={"The PO: " + po.fileName} className="max-h-[70vh] w-full rounded-lg bg-surface-2 object-contain" />
             : <iframe src={API + "?pdf=" + po._id} title={"The PO: " + po.fileName} className="h-[70vh] w-full rounded-lg border border-line bg-surface-2" />)}
@@ -690,7 +690,8 @@ export function PiEmail({ po, act, busy, main = false }: { po: PoView; act: Act;
   }
   const add = (email: string) => { const now = to.split(/[,;\s]+/).filter(Boolean); if (!now.includes(email)) setTo([...now, email].join(", ")); };
   return (
-    <div className="space-y-2 rounded-xl bg-surface px-3 py-3 shadow-card">
+    // Its own full row when open (5 Dec test: beside "PI … is made." it was squeezed into a narrow column).
+    <div className="w-full basis-full space-y-2 rounded-xl bg-surface px-3 py-3 shadow-card">
       {err && <p className="text-[12.5px] text-high">{err}</p>}
       {!d && !err && <Busy text="Getting the email ready…" />}
       {d && (

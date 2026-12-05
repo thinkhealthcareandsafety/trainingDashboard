@@ -16,7 +16,8 @@ export const maxDuration = 60;
 /*
  * Logistics Follow-ups (owner, 30 Nov): purchase orders from po@thinkhealth.in → items → quotation / PI → shipped.
  * Converter users do everything; Arti (logistics) sees the POs and moves their steps.
- *  GET                    — the POs (newest first; ?hidden=1 with removed ones), po@'s connection; looks at po@ (≤ every 3 min)
+ *  GET                    — the POs (newest first; ?hidden=1 with removed ones), po@'s connection; looks at po@ (≤ every 3 min);
+ *                           ?mine=1 after the page's own change: built now, never a kept copy
  *  GET ?pdf=<id>          — the PO's file (PDF or photo); ?text=<id> — the words it was read from (an email PO)
  *  GET ?ship=<id>         — where it ships (PI's ship-to, else the customer's) and who to call
  *  GET ?items=1           — items to pick (name, rate, stock)
@@ -102,8 +103,10 @@ export async function GET(request: Request) {
       return json(await piEmailDraft(pe, me));
     }
     const key = q.get("hidden") === "1" ? "hidden" : "list";
-    if (listCache && listCache.key === key && Date.now() - listCache.at < LIST_MS) return json({ ...listCache.body, canMake: canConvertInvoices(me), sureship: { ...(listCache.body.sureship as object), canConnect: isAdmin(me) } });
-    if (q.get("fresh") !== "1") {
+    // mine=1: the page reloads after its own change (5 Dec test: another server's minute-old copy showed the PO as before).
+    const mine = q.get("mine") === "1";
+    if (!mine && listCache && listCache.key === key && Date.now() - listCache.at < LIST_MS) return json({ ...listCache.body, canMake: canConvertInvoices(me), sureship: { ...(listCache.body.sureship as object), canConnect: isAdmin(me) } });
+    if (q.get("fresh") !== "1" && !mine) {
       const saved = await readLatest<Record<string, unknown>>(savedId(key), SAVED_MS);
       if (saved) return json({ ...saved.data, stale: true, savedAt: saved.at, canMake: canConvertInvoices(me), sureship: { ...(saved.data.sureship as object), canConnect: isAdmin(me) } });
     }

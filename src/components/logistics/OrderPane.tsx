@@ -112,7 +112,8 @@ export function OrderPane({ po, canMake, needItems, items, onChange, sureshipUrl
           {po.quote && <a href={zohoUrl("estimate", po.quote.id)} target="_blank" rel="noreferrer" className="num text-ink-2 hover:underline">{po.quote.number}</a>}
           {src.kind !== "zoho" && <a href={po.hasPdf ? `${API}?pdf=${po._id}` : `${API}?text=${po._id}`} target="_blank" rel="noreferrer" className="text-brand hover:underline">PO file</a>}
           <span className="text-muted">{src.kind === "mail" ? `from ${src.from} · ${when(src.at)}` : src.kind === "zoho" ? "from Zoho Books" : `added by ${src.by}`}</span>
-          {po.look === "due" && po.ai?.state !== "due" && <span className="rounded-full bg-info-bg px-2 py-0.5 text-[12px] font-semibold text-info">Scan, reading…</span>}
+          {/* Only while the browser will read it (OrdersView): once the PO is read in full, it never is (5 Dec test: stuck). */}
+          {po.look === "due" && po.hasPdf && po.ai?.state !== "due" && po.ai?.state !== "done" && <span className="rounded-full bg-info-bg px-2 py-0.5 text-[12px] font-semibold text-info">Scan, reading…</span>}
           {(po.ai?.state === "due" || busy === "ai") && <span className="rounded-full bg-info-bg px-2 py-0.5 text-[12px] font-semibold text-info">Reading the PO…</span>}
         </div>
         <FromPo po={po} />
@@ -120,7 +121,7 @@ export function OrderPane({ po, canMake, needItems, items, onChange, sureshipUrl
 
       {/* The PO in full: the email, every detail read off it, the file on the page (5 Dec, Jasmeet) */}
       {src.kind !== "zoho" && (
-        <Fold title="The PO" summary={[src.kind === "mail" ? src.subject || "Email" : "Added by hand", po.hasPdf ? po.fileName : "", po.ai?.state === "done" && po.ai.read?.lines.length ? po.ai.read.lines.length + " lines" : ""].filter(Boolean).join(" · ")} open={!po.pi}>
+        <Fold title="The PO" summary={[src.kind === "mail" ? src.subject || "Email" : src.kind === "quote" ? "Started from a quotation" : "Added by hand", po.hasPdf ? po.fileName : "", po.ai?.state === "done" && po.ai.read?.lines.length ? po.ai.read.lines.length + (po.ai.read.lines.length === 1 ? " line" : " lines") : ""].filter(Boolean).join(" · ")} open={!po.pi}>
           <PoInFull po={po} />
         </Fold>
       )}
@@ -185,7 +186,7 @@ function Next({ po, stage, canMake, act, busy }: { po: PoView; stage: OrderStage
         {canMake && (
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" onClick={() => void act("confirm", { action: "confirmCustomer" })} disabled={!!busy} className={mainBtn}>{busy === "confirm" ? <Busy text="Saving…" /> : "Yes, it's " + (po.customerName ?? "them")}</button>
-            <span className="text-[12.5px] text-muted">Not them? Use “Pick the customer” at the top.</span>
+            <span className="text-[12.5px] text-muted">Not them? Click “Change” next to the name at the top.</span>
           </div>
         )}
       </>
