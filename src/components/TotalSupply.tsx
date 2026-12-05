@@ -36,9 +36,16 @@ export function TotalSupply() {
       <div className="flex flex-wrap items-center gap-2">
         <input className={`${inputCls} !h-9 min-w-0 max-w-sm flex-1 text-[14px]`} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search number, customer, our quote, email" aria-label="Search Total Supply quotations" />
         {res && !res.error && (
-          <span className={`rounded-full px-3 py-1 text-[13px] font-medium ${res.ready ? "bg-low-bg text-low" : "bg-medium-bg text-medium"}`} title={res.ready ? "Total Supply quotations are emailed from this Gmail" : "Set TS_GMAIL_APP_PASSWORD on Vercel (an App Password of this Gmail) to email them"}>
-            {res.ready ? `Gmail connected · ${res.from}` : `Gmail not connected yet · ${res.from}`}
-          </span>
+          // Connected: a quiet status (5 Dec); not connected keeps the amber pill — that one needs doing.
+          res.ready ? (
+            <span className="inline-flex items-center gap-1.5 text-[13px] text-muted" title="Total Supply quotations are emailed from this Gmail">
+              <span className="size-1.5 rounded-full bg-low" aria-hidden />Gmail · {res.from}
+            </span>
+          ) : (
+            <span className="rounded-full bg-medium-bg px-3 py-1 text-[13px] font-medium text-medium" title="Set TS_GMAIL_APP_PASSWORD on Vercel (an App Password of this Gmail) to email them">
+              Gmail not connected yet · {res.from}
+            </span>
+          )
         )}
         {res && shown.length > 0 && <span className="ml-auto text-[13.5px] text-muted">{shown.length} quotation{shown.length === 1 ? "" : "s"} · {inr(Math.round(sum))}</span>}
       </div>

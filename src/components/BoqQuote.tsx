@@ -90,7 +90,7 @@ export function BoqQuote() {
         onDrop={(e) => { e.preventDefault(); upload(e.dataTransfer.files?.[0]); }}
       >
         <p className="text-[15px] font-semibold text-ink">Upload a customer&apos;s item list</p>
-        <p className="max-w-[60ch] text-[13px] leading-relaxed text-muted">An Excel sheet (.xls or .xlsx) or .csv with an Item and a Qty column. Each line is matched to our items and priced from our last quotation or invoice for it; lines you priced before fill themselves.</p>
+        <p className="max-w-[60ch] text-[13px] leading-relaxed text-muted">Excel (.xls, .xlsx) or .csv with Item and Qty columns. Lines are matched to our items and priced from our last quote or invoice; ones you priced before fill themselves.</p>
         <button type="button" className={btn.primary} disabled={busy === "upload"} onClick={() => file.current?.click()}>
           {busy === "upload" ? <><Spinner />Reading and matching…</> : "Choose a file"}
         </button>
