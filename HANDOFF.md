@@ -61,8 +61,7 @@ Jasmeet: see POs from po@ directly, every detail + the attached PO, confirm the 
 - Quote: `matchingQuote` (best match ≥ 0.6 with items found) is pre-picked; otherwise "Make a new quotation from this PO" leads.
 - "Email the PI to the customer" (`PiEmail`; GET `?piEmail=<id>` → `piEmailDraft`, POST `emailPi` → `emailPoPi` →
   `emailPerforma`, live site only): To = PO sender, Cc sales@, template `pi:po` "Performa for a purchase order".
-- Live test plan when wanted: Jasmeet doesn't want to email po@, so use "+ Add a PO" with a made-up PDF on
-  **dashboard testing only**, stop after the PI, delete what it made (by id; snapshot first).
+- Live test when wanted: "+ Add a PO" with a made-up PDF on **dashboard testing only**, delete what it made (by id; snapshot first).
 
 **Finance person save, live-tested 5 Dec:** saving adds a Zoho contact person (designation Finance) on the CUSTOMER and
 our `accountsFinance`; the invoice in Zoho isn't changed. Worked. The test ran on "Test By Vaibhav" by mistake (a /test/i
@@ -97,7 +96,7 @@ palette button. Not yet clicked live on the real pages — check each ⋯ item o
 Zoho quote + PDF (the page warns the PDF has old prices); Vercel 2FA; Accounts
 finance person live check together; certificate filter + wording; make the GitHub repo private; delete the CRM test deal.
 **Not tried yet:** saving a PO number on a PI whose invoice is already approved (setPoForPi rewrites the invoices too).
-**Ideas left:** card scanner rules as photos come in. (DSC signing on a PI-only row: dropped by Jasmeet, 5 Dec.)
+**Ideas left:** card scanner rules as photos come in.
 
 **Test leftovers cleaned (5 Dec), details:** Zoho Quotation-24-002916 deleted; its portal record went via `?view` (410
 gone). Deleted by id from Mongo: logiPos TEST-FIN-001 + Performa-25-1287 rows, quotationsSent ×2, quoteEmailLog ×1, kv
@@ -704,7 +703,7 @@ Zoho PIs since 1 April (all, verbal too) linked to their quote by reference; quo
 2. **Untested live:** saving a PO number on a PI (`setPiPo` → `PUT /salesorder/{id}/customfields`). If Zoho refuses,
    check the endpoint/body and fix.
 3. Card scanner: wait for more photos; then fix `src/lib/cardScan.ts` + one test per card.
-4. Ideas not built: Sign with DSC on a PI-only row; PI rows in the "Latest invoices" view.
+4. Ideas not built: PI rows in the "Latest invoices" view.
 
 ---
 
