@@ -35,6 +35,14 @@ sends `p` = 128 part codes + `s` = ids it saved; server `partsDelta`; small coll
 2,521 KB (8,628 cards) → one moved part 23 KB, unchanged = one-line "same". zoho/sync GET = `syncHeartbeat` (one set of
 small reads, 54 ms). 529 tests. **Next:** Mon 7 Dec read Vercel Usage daily CPU (target ≤ ~8 min/working day).
 
+**UI tidy (5 Dec, Jasmeet: "simplify without losing functionality", tidy only; pushed `2b5936b`, `a9541b3`, `208ebe3`):**
+`PageHeader` `sub` now shows behind an ⓘ (`InfoTip`, ui.tsx); top-right tools are one strip (`HeaderStrip`, AppShell);
+shared ⋯ menu `MoreMenu` (ui.tsx, portal). Behind ⋯: Invoice page PO scan log; Follow-ups show deleted / unhide /
+Clear logs (admin; `ClearLogs` `opened`/`onClosed`), its counts line behind ⓘ; Logistics "Check po@" + removed orders;
+Calendar WhatsApp (admin), shortcuts hint ⓘ; Overview "Email today's report" (admin); Sprints "Open in Zoho Sprints".
+Kept on purpose (owner decisions 23 Nov–2 Dec): sidebar "All apps", page colours on icons, "Accounts" section, visible
+palette button. Not yet clicked live on the real pages — check each ⋯ item once.
+
 **Do first, in this order:**
 1. **Vercel CPU — decides what's next.** Read Observability (12 h) per route for Fri 4 Dec working hours vs the baseline
    in session 47b below (trainings 228 ms/call, quotations 200, store 77, changes 13, converter 18, zoho/sync 118), and
