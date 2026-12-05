@@ -163,6 +163,112 @@ export function CardHeader({ title, sub, right }: { title: string; sub?: string;
   );
 }
 
+/** Keeps a floating panel next to its button while the page scrolls or the window resizes (portal panels). */
+function useAnchor(open: boolean, anchor: React.RefObject<HTMLElement | null>, width: number) {
+  const [pos, setPos] = useState<{ left: number; top: number; up: boolean } | null>(null);
+  const place = useCallback(() => {
+    const r = anchor.current?.getBoundingClientRect();
+    if (!r) return;
+    const up = window.innerHeight - r.bottom < 220 && r.top > window.innerHeight - r.bottom;
+    const left = Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8));
+    setPos({ left, top: up ? r.top - 6 : r.bottom + 6, up });
+  }, [anchor, width]);
+  useLayoutEffect(() => {
+    if (!open) return;
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => { window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); };
+  }, [open, place]);
+  return pos;
+}
+
+/** Closes on a click outside `refs` or on Esc. */
+function useDismiss(open: boolean, close: () => void, refs: React.RefObject<HTMLElement | null>[]) {
+  useEffect(() => {
+    if (!open) return;
+    const down = (e: MouseEvent) => { if (!refs.some((r) => r.current?.contains(e.target as Node))) close(); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
+    document.addEventListener("mousedown", down);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", down); document.removeEventListener("keydown", esc); };
+  }, [open, close, refs]);
+}
+
+export type MoreItem = { label: string; onClick?: () => void; href?: string; danger?: boolean; hidden?: boolean; disabled?: boolean };
+
+/**
+ * The page's rarely used actions behind one ⋯ button (5 Dec: a calmer toolbar, nothing removed). Rendered on <body>, so a
+ * card that clips its overflow can't cut it off. Hidden items (e.g. admin-only) drop out; with none left, no button.
+ */
+export function MoreMenu({ items, label = "More actions", className = "" }: { items: MoreItem[]; label?: string; className?: string }) {
+  const [open, setOpen] = useState(false);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const shown = items.filter((i) => !i.hidden);
+  const close = useCallback(() => setOpen(false), []);
+  const refs = useMemo(() => [btnRef, menuRef], []);
+  useDismiss(open, close, refs);
+  const pos = useAnchor(open, btnRef, 220);
+  if (!shown.length) return null;
+  return (
+    <>
+      <button ref={btnRef} type="button" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}
+        className={`press grid size-9 shrink-0 place-items-center rounded-full text-muted transition hover:bg-surface-2 hover:text-ink ${open ? "bg-surface-2 text-ink" : ""} ${className}`}>
+        <svg viewBox="0 0 20 20" className="size-[18px]" fill="currentColor" aria-hidden><circle cx="4.5" cy="10" r="1.6" /><circle cx="10" cy="10" r="1.6" /><circle cx="15.5" cy="10" r="1.6" /></svg>
+      </button>
+      {open && pos && typeof document !== "undefined" && createPortal(
+        <div ref={menuRef} role="menu" aria-label={label} style={{ left: pos.left, top: pos.top, width: 220 }}
+          className={`fade-in fixed z-[70] rounded-xl border border-line bg-surface p-1 shadow-pop ${pos.up ? "-translate-y-full" : ""}`}>
+          {shown.map((it) => {
+            const cls = `block w-full rounded-lg px-3 py-2 text-left text-[13px] disabled:opacity-40 ${it.danger ? "text-high hover:bg-high-bg" : "text-ink-2 hover:bg-surface-2 hover:text-ink"}`;
+            return it.href ? (
+              <a key={it.label} role="menuitem" href={it.href} target="_blank" rel="noreferrer" className={cls} onClick={close}>{it.label}</a>
+            ) : (
+              <button key={it.label} type="button" role="menuitem" disabled={it.disabled} className={cls} onClick={() => { close(); it.onClick?.(); }}>{it.label}</button>
+            );
+          })}
+        </div>,
+        document.body,
+      )}
+    </>
+  );
+}
+
+/**
+ * A page's longer explanation behind a small ⓘ (5 Dec: the paragraph under each title moved here; the owner had already
+ * said nobody reads it, Logistics 30 Nov). Hover or focus shows it; a tap toggles it on phones.
+ */
+export function InfoTip({ text, label = "About this page" }: { text: React.ReactNode; label?: string }) {
+  const [open, setOpen] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const tipRef = useRef<HTMLDivElement>(null);
+  const tipId = useId();
+  const close = useCallback(() => { setOpen(false); setPinned(false); }, []);
+  const refs = useMemo(() => [btnRef, tipRef], []);
+  useDismiss(pinned, close, refs);
+  const pos = useAnchor(open, btnRef, 320);
+  return (
+    <>
+      <button ref={btnRef} type="button" aria-label={label} aria-describedby={open ? tipId : undefined} aria-expanded={open}
+        onMouseEnter={() => setOpen(true)} onMouseLeave={() => { if (!pinned) setOpen(false); }}
+        onFocus={() => setOpen(true)} onBlur={() => { if (!pinned) setOpen(false); }}
+        onClick={() => { const next = !pinned; setPinned(next); setOpen(next); }}
+        className="grid size-6 shrink-0 place-items-center rounded-full align-middle text-faint transition hover:bg-surface-2 hover:text-ink-2">
+        <svg viewBox="0 0 20 20" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden><circle cx="10" cy="10" r="7.25" /><path d="M10 9v4.5M10 6.6v.1" /></svg>
+      </button>
+      {open && pos && typeof document !== "undefined" && createPortal(
+        <div ref={tipRef} id={tipId} role="tooltip" style={{ left: Math.max(8, Math.min((btnRef.current?.getBoundingClientRect().left ?? 0) - 12, window.innerWidth - 328)), top: pos.top, width: 320 }}
+          className={`fade-in fixed z-[70] rounded-xl border border-line bg-surface px-3.5 py-2.5 text-[13px] font-normal leading-relaxed tracking-normal text-ink-2 shadow-pop ${pos.up ? "-translate-y-full" : ""}`}>
+          {text}
+        </div>,
+        document.body,
+      )}
+    </>
+  );
+}
+
 /** Animates a number from its previous value (count-up). */
 export function useCountUp(target: number, ms = 800) {
   const [v, setV] = useState(target);

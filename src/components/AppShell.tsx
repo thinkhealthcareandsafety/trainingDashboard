@@ -9,7 +9,7 @@ import { IDLE_AFTER_MS, idleFor, watchInput } from "@/lib/live";
 import { useSession } from "@/lib/session";
 import { loadAccountTheme, pickTheme } from "@/lib/accountTheme";
 import { MembersScreen } from "./followups/MembersScreen";
-import { Avatar, btn } from "./ui";
+import { Avatar, InfoTip, btn } from "./ui";
 import type { Member } from "@/lib/types";
 import { Ticker } from "./Ticker";
 import { SyncLogWindow } from "./SyncLog";
@@ -316,13 +316,14 @@ export function HeaderTools() {
   const { now } = useStore();
   if (!t) return null;
   const { info, syncing, syncNow } = t.zoho;
-  const iconBtn = "grid size-9 place-items-center rounded-full bg-surface text-ink-2 shadow-card hover:text-ink";
+  // One strip (5 Dec): the tools sit together in HeaderStrip instead of each floating on its own shadow.
+  const iconBtn = "grid size-7 place-items-center rounded-full text-muted hover:bg-surface-2 hover:text-ink";
   const last = info?.syncedAt ? dayTime(info.syncedAt, now) : "—";
   const next = syncing ? "Syncing now…" : info?.due ? "Due now" : info?.nextAt ? dayTime(info.nextAt, now) : "—";
   return (
     <>
       {info?.enabled !== false && (
-        <span className="inline-flex items-center gap-1 rounded-full bg-surface p-1 shadow-card">
+        <span className="inline-flex items-center gap-1">
           <button
             onClick={() => syncNow()}
             disabled={syncing}
@@ -610,30 +611,46 @@ function MoreSheet({ sections, isOnPage, me, tools, onClose }: { sections: { sec
 }
 
 /** Who is signed in, with Sign out (also how you switch person) — top right of every page. */
-export function MemberPill() {
+export function MemberPill({ onSignOut }: { onSignOut?: () => void } = {}) {
   const { member, signOut } = useSession();
   if (!member) return null;
   return (
-    <span className="inline-flex items-center gap-2 rounded-full bg-surface py-1 pl-1 pr-1.5 text-[13px] shadow-card">
+    <span className="inline-flex items-center gap-2 text-[13px]">
       <Avatar name={member.name} />
       <span className="font-medium text-ink">{member.name}</span>
-      <button className={btn.quiet} onClick={signOut} title="Sign out, or switch to someone else">Sign out</button>
+      <button className={btn.quiet} onClick={onSignOut ?? signOut} title="Sign out, or switch to someone else">Sign out</button>
     </span>
   );
 }
 
-/** `compact`: a small title, no space under it (pages whose work fills the screen — owner, 30 Nov: "do we need this big heading"). */
+/** Sync, the log, the theme, Analytics (admin) and who's signed in, as one strip — desktop top right (phones: top bar + More). */
+export function HeaderStrip({ onSignOut, className = "" }: { onSignOut?: () => void; className?: string }) {
+  return (
+    <span className={`hidden items-center gap-1 rounded-full bg-surface py-1 pl-1 pr-1 shadow-card lg:inline-flex ${className}`}>
+      <HeaderTools />
+      <span className="mx-1 h-5 w-px bg-line" aria-hidden />
+      <MemberPill onSignOut={onSignOut} />
+    </span>
+  );
+}
+
+/**
+ * `compact`: a small title, no space under it (pages whose work fills the screen — owner, 30 Nov: "do we need this big heading").
+ * `sub`: the page's explanation, behind an ⓘ beside the title (5 Dec: was a paragraph under every title).
+ */
 export function PageHeader({ title, sub, actions, titleAside, compact = false }: { title: string; sub?: string; actions?: React.ReactNode; titleAside?: React.ReactNode; compact?: boolean }) {
   return (
-    <div className={compact ? "mb-3 flex flex-wrap items-center justify-between gap-3" : "mb-5 flex flex-wrap items-end justify-between gap-3 sm:mb-8 sm:gap-4"}>
+    <div className={compact ? "mb-3 flex flex-wrap items-center justify-between gap-3" : "mb-5 flex flex-wrap items-center justify-between gap-3 sm:mb-7 sm:gap-4"}>
       <div className="min-w-0">
-        <h1 className={compact ? "flex items-center gap-2.5 text-[18px] font-semibold leading-tight tracking-[-0.02em]" : "flex items-center gap-2.5 text-[24px] font-semibold leading-tight tracking-[-0.03em] sm:text-[30px]"}>{title}{titleAside}</h1>
-        {sub && <p className="mt-1 max-w-2xl text-[13.5px] text-muted sm:mt-1.5 sm:text-[14px]">{sub}</p>}
+        <h1 className={compact ? "flex items-center gap-2 text-[18px] font-semibold leading-tight tracking-[-0.02em]" : "flex items-center gap-2 text-[24px] font-semibold leading-tight tracking-[-0.03em] sm:text-[30px]"}>
+          {title}
+          {sub && <InfoTip text={sub} label={`About ${title}`} />}
+          {titleAside}
+        </h1>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {actions}
-        {/* On phones these are in the top bar (Sync) and More (the rest). */}
-        <span className="hidden items-center gap-2 lg:inline-flex"><HeaderTools /><MemberPill /></span>
+        <HeaderStrip />
       </div>
     </div>
   );
