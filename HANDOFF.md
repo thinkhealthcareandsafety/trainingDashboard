@@ -35,6 +35,9 @@ sends `p` = 128 part codes + `s` = ids it saved; server `partsDelta`; small coll
 2,521 KB (8,628 cards) → one moved part 23 KB, unchanged = one-line "same". zoho/sync GET = `syncHeartbeat` (one set of
 small reads, 54 ms). 529 tests. **Next:** Mon 7 Dec read Vercel Usage daily CPU (target ≤ ~8 min/working day).
 
+**Total Supply Gmail: working (checked 5 Dec, read-only):** connected; the owner sent a real one on 4 Dec evening and its PDF
+re-makes fine. Off the waiting list.
+
 **UI tidy (5 Dec, Jasmeet: "simplify without losing functionality", tidy only; pushed `2b5936b`, `a9541b3`, `208ebe3`):**
 `PageHeader` `sub` now shows behind an ⓘ (`InfoTip`, ui.tsx); top-right tools are one strip (`HeaderStrip`, AppShell);
 shared ⋯ menu `MoreMenu` (ui.tsx, portal). Behind ⋯: Invoice page PO scan log; Follow-ups show deleted / unhide /
@@ -54,7 +57,7 @@ palette button. Not yet clicked live on the real pages — check each ⋯ item o
    `monitorCommands` in db.ts) — session 46 point 5.
 
 **Waiting on the owner** (ask only if relevant): pendrive wipe step; whether Zia's changed prices should also update the
-Zoho quote + PDF (the page warns the PDF has old prices); Vercel 2FA; Total Supply Gmail + one test send; Accounts
+Zoho quote + PDF (the page warns the PDF has old prices); Vercel 2FA; Accounts
 finance person live check together; certificate filter + wording; make the GitHub repo private; delete the CRM test deal.
 **Not tried yet:** saving a PO number on a PI whose invoice is already approved (setPoForPi rewrites the invoices too).
 **Ideas left:** card scanner rules as photos come in. (DSC signing on a PI-only row: dropped by Jasmeet, 5 Dec.)
