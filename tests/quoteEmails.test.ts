@@ -1,7 +1,7 @@
 // Quotation email templates (src/lib/quoteEmails.ts): items → topics, names filled in, templates, HTML.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { TEMPLATES, brandsOf, buildQuoteEmail, itemTable, listNames, mergeCc, signature, suggestTemplate, textToHtml, topicOf, topicsOf, splitZiaReply, splitZiaPrices, ziaBrief, ziaEmail, ziaEmailHtml, ziaPricesByItem, percentChange, ziaPrompt } from "@/lib/quoteEmails";
+import { TEMPLATES, TOPICS, TOPIC_EXTRAS, brandsOf, buildQuoteEmail, itemTable, listNames, mergeCc, signature, suggestTemplate, textToHtml, topicOf, topicsOf, splitZiaReply, splitZiaPrices, ziaBrief, ziaEmail, ziaEmailHtml, ziaPricesByItem, percentChange, ziaPrompt } from "@/lib/quoteEmails";
 
 const base = { company: "Tata Motors", contact: "Mr. Rajesh Kumar", number: "QT-001234", total: 185000, expiry: "2026-12-03", salesperson: "Pranjal" };
 
@@ -12,7 +12,13 @@ test("items go to the right topic, loose identifiers included", () => {
   assert.equal(topicOf("AED 7000 Compatible pads OBS", "General Safety"), "aedPads");
   assert.equal(topicOf("AED SMARTX 1 Year License", "General Safety"), "aedSoftware");
   assert.equal(topicOf("AED Empty Case FRX", "AED Accessories"), "aedCabinet");
-  assert.equal(topicOf("THCAS CPR Training 2026 (I)", "Training Services"), "training");
+  assert.equal(topicOf("THCAS CPR Training 2026 (I)", "Training Services"), "trainingCpr");
+  assert.equal(topicOf("Basic First Aid Training", "Training Services"), "trainingFirstAid");
+  assert.equal(topicOf("Fire Safety and Evacuation Training", "Training Services"), "trainingFire");
+  assert.equal(topicOf("ABC Fire Extinguisher 6 kg", "Fire Safety"), "fireExtinguisher");
+  assert.equal(topicOf("First Aid Kit Large", "Medical Safety"), "firstAidKit");
+  assert.equal(topicOf("Breath Analyser BA100", "General Safety"), "breathAnalyser");
+  assert.equal(topicOf("Courier Charges", null), "charges");
   assert.equal(topicOf("Corporate Training", "Training Equipment"), "training");
   assert.equal(topicOf("Car Fire Blanket 9X6 M", "Fire Blankets"), "fireBlanket");
   assert.equal(topicOf("Burn Cream SSDEE 15 gm", "Medical Safety"), "trauma");
@@ -32,12 +38,12 @@ test("an AED + training quote names the models and the training, in order", () =
     { name: "THCAS CPR Training 2026 (I)", qty: 1, group: "Training Services" },
     { name: "Zoll AED Plus", qty: 2, group: "All AEDs" },
   ];
-  assert.deepEqual(topicsOf(lines).map((t) => t.id), ["aed", "training"]);
+  assert.deepEqual(topicsOf(lines).map((t) => t.id), ["aed", "trainingCpr"]);
   const e = buildQuoteEmail("new", { ...base, lines });
-  assert.equal(e.subject, "Quotation QT-001234 for Tata Motors: Zoll AED + training");
+  assert.equal(e.subject, "Quotation QT-001234 for Tata Motors: Zoll AED + CPR and AED training");
   assert.match(e.text, /^Hi Rajesh,/);
   assert.match(e.text, /Zoll AED Plus/);
-  assert.match(e.text, /practises on manikins/);
+  assert.match(e.text, /manikins|compressions/);
   assert.doesNotMatch(e.text, /we can also train your team/); // training is already on the quote
   assert.match(e.text, /₹1,85,000 including GST/);
   assert.match(e.text, /3 December 2026/);
@@ -180,15 +186,23 @@ test("the percentage asked for", () => {
   assert.equal(percentChange("5% on pads"), null); // no direction
 });
 
+const DASH = /[—–]|\w-\w| - /;
 test("no dash or hyphen in our own words, in any template or paragraph; the signature stays word for word", () => {
   const lines = [["Zoll AED Plus", "All AEDs"], ["AED Rental", "All AEDs"], ["AED Pads", "AED Pads"], ["AED Battery", "AED Batteries"], ["AED Cabinet", "AED Cabinet"], ["AED SMARTX License", "General Safety"],
     ["CPR Training", "Training Services"], ["Manikin", "Training Equipment"], ["Extinguisher", "Fire Safety"], ["Car Blanket", "Fire Blankets"], ["Burn Cream", "Medical Safety"], ["Stretcher", "Evacuation"],
-    ["Gloves", "PPE"], ["Camera", "Security Equipment"], ["Cone", "Road Safety"], ["Ring Buoy", "Pool Safety"], ["Bubble Roll", null]].map(([name, group]) => ({ name: name as string, qty: 1, group }));
-  assert.equal(topicsOf(lines).length, 17); // every paragraph
-  for (const t of TEMPLATES) {
-    const { subject, text } = buildQuoteEmail(t.id, { ...base, number: "QT1", signer: "Ashish Dalal", lines });
+    ["Gloves", "PPE"], ["Camera", "Security Equipment"], ["Cone", "Road Safety"], ["Ring Buoy", "Pool Safety"], ["Bubble Roll", null],
+    ["Calibration of AED", null], ["First Aid Training", "Training Services"], ["Fire Safety Training", "Training Services"], ["Emergency Response Training", "Training Services"],
+    ["Stress Management Training", "Training Services"], ["Fire Extinguisher 4 kg", null], ["Fire Hose Nozzle", null], ["Smoke Hood", null], ["First Aid Kit", null],
+    ["BP Machine", null], ["Ambulance on hire", null], ["Spill Kit", null], ["Breath Analyser", null], ["Metal Detector", null], ["Lockout Hasp", null],
+    ["Walkie Talkie", null], ["Exit Signage", null], ["Courier Charges", null], ["Corporate Training", "Training Equipment"], ["Fire Alarm Panel", "Fire Safety"]].map(([name, group]) => ({ name: name as string, qty: 1, group }));
+  assert.equal(topicsOf(lines).length, TOPICS.length); // every paragraph
+  // Every version of every template and paragraph: the raw texts, and a dozen quote numbers that pick different ones.
+  for (const x of [...TEMPLATES.flatMap((t) => [t.subject, t.body]), ...TOPICS.map((t) => t.text), ...TOPIC_EXTRAS.map((t) => t.text)])
+    assert.doesNotMatch(x, DASH, x.slice(0, 60));
+  for (const t of TEMPLATES) for (let n = 1; n <= 12; n++) {
+    const { subject, text } = buildQuoteEmail(t.id, { ...base, number: "QT" + n, signer: "Ashish Dalal", lines });
     const ours = `${subject}\n${text.replace(signature("Ashish Dalal"), "")}`;
-    assert.doesNotMatch(ours, /[—–]|\w-\w| - /, t.id);
+    assert.doesNotMatch(ours, DASH, t.id);
   }
   assert.match(ziaPrompt("", { ...base, lines }), /Don't use dashes/);
 });

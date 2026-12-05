@@ -19,6 +19,28 @@ export function renderTemplate(text: string, vars: Record<string, string | undef
     .replace(NAME, (m, k: string) => (k in vars ? (vars[k] ?? "") : m));
 }
 
+/*
+ * Versions (5 Dec, Jasmeet: "more human like … changes dynamically"): a template or paragraph may hold a few ways of
+ * saying the same thing, with a line that says only OR between them. Each quote gets one version, always the same one for
+ * the same quote (picked from its number), so two customers rarely get word for word the same email.
+ */
+const OR_LINE = /\n[ \t]*OR[ \t]*\n/;
+
+/** The versions in a text (one when it has no OR line). */
+export function versionsOf(text: string): string[] {
+  const v = text.split(OR_LINE).map((s) => s.trim()).filter(Boolean);
+  return v.length ? v : [text];
+}
+
+/** One version, always the same for the same `seed` (e.g. the quote number + what the text is). */
+export function pickVersion(text: string, seed: string): string {
+  const v = versionsOf(text);
+  if (v.length === 1) return v[0];
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619) >>> 0;
+  return v[h % v.length];
+}
+
 /** The words of an optional part as edited in its own box: no square brackets of their own (they'd end the part early).
  * Without a {name} nothing decides whether to leave it out, so the words become ordinary text. */
 export function optionalPart(words: string): string {

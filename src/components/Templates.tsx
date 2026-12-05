@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type QuoteEmailInput, type TemplateOverrides, buildQuoteEmail, signature } from "@/lib/quoteEmails";
 import { buildTsEmail } from "@/lib/totalSupply";
-import { renderTemplate, templateProblems } from "@/lib/templateText";
+import { renderTemplate, templateProblems, versionsOf } from "@/lib/templateText";
 import { fmtDate } from "@/lib/dates";
 import { PORTAL_TEMPLATES, loginBoxHtml, loginEmail } from "@/lib/portalEmail";
 import { piEmail } from "@/lib/performaRules";
@@ -110,9 +110,14 @@ function preview(e: Entry, subject: string, body: string, noExpiry: boolean, sav
     return loginEmail({ subject, body, box: saved["portal:box"]?.body ?? PORTAL_TEMPLATES[0].body }, v, box);
   }
   if (e.group === "topic") {
-    const one = renderTemplate(body, { items: "Zoll AED Plus" }, false);
-    const many = renderTemplate(body, { items: "Zoll AED Plus and Zoll AED 3" }, true);
-    return { subject: null, html: `<p style="margin:0 0 .35em;font-size:12px;opacity:.65">With one item</p>${textHtml(one)}<p style="margin:1em 0 .35em;font-size:12px;opacity:.65">With several</p>${textHtml(many)}` };
+    // Every version (a line with only OR between them), each with one item and with several (5 Dec).
+    const label = (t: string, top = true) => `<p style="margin:${top ? "0" : "1em"} 0 .35em;font-size:12px;opacity:.65">${t}</p>`;
+    const vs = versionsOf(body);
+    const html = vs.map((v, i) => {
+      const head = vs.length > 1 ? `Version ${i + 1} of ${vs.length} · ` : "";
+      return `${label(`${head}With one item`, i === 0)}${textHtml(renderTemplate(v, { items: "Zoll AED Plus" }, false))}${label(`${head}With several`, false)}${textHtml(renderTemplate(v, { items: "Zoll AED Plus and Zoll AED 3" }, true))}`;
+    }).join("");
+    return { subject: null, html };
   }
   return { subject: renderTemplate(subject, FLOW_SAMPLE), html: textHtml(renderTemplate(body, FLOW_SAMPLE)) };
 }

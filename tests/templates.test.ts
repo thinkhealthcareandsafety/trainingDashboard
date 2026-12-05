@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { optionalPart, renderTemplate, templateProblems } from "@/lib/templateText";
+import { optionalPart, pickVersion, renderTemplate, templateProblems, versionsOf } from "@/lib/templateText";
 import { TEMPLATES, TEMPLATE_VARS, TOPICS, TOPIC_EXTRAS, TOPIC_VARS, buildQuoteEmail, type TopicId } from "@/lib/quoteEmails";
 import { TS_TEMPLATES, buildTsEmail } from "@/lib/totalSupply";
 import { SAMPLES } from "./fixtures/quoteSamples";
@@ -13,6 +13,19 @@ test("[…] drops with an empty value inside; {one|many}; unknown names stay as 
   assert.equal(renderTemplate("{It is|They are} [ready]", {}, false), "It is [ready]");
   assert.equal(renderTemplate("{It is|They are} ok", {}, true), "They are ok");
   assert.equal(renderTemplate("Hi {who}", {}), "Hi {who}");
+});
+
+test("versions: split on a line that says only OR; the same quote always gets the same one, different quotes vary", () => {
+  assert.deepEqual(versionsOf("One {x}.\nOR\nTwo {x}.\n  OR  \nThree."), ["One {x}.", "Two {x}.", "Three."]);
+  assert.deepEqual(versionsOf("No ORDER here.\nOR more"), ["No ORDER here.\nOR more"]);
+  const t = "A\nOR\nB\nOR\nC";
+  assert.equal(pickVersion(t, "Q1:new"), pickVersion(t, "Q1:new"));
+  assert.equal(new Set(Array.from({ length: 30 }, (_, i) => pickVersion(t, "Q" + i + ":new"))).size, 3);
+  assert.equal(pickVersion("Only one", "x"), "Only one");
+  // A saved template with versions is picked from too.
+  const o = { "quote:new": { subject: "S", body: "{hi}\n\nFirst way.\nOR\n{hi}\n\nSecond way." } };
+  const seen = new Set(Array.from({ length: 20 }, (_, i) => buildQuoteEmail("new", { ...SAMPLES[0], number: "Q" + i }, [], undefined, o).text.split("\n")[2]));
+  assert.deepEqual([...seen].sort(), ["First way.", "Second way."]);
 });
 
 test("an optional part's edited words: kept optional with a detail inside, ordinary words without, no stray brackets", () => {
@@ -31,6 +44,7 @@ test("saving refuses unknown placeholders, choices outside item paragraphs, and 
   assert.deepEqual(templateProblems("", TEMPLATE_VARS, { required: false }), []);
   for (const t of [...TEMPLATES, ...TS_TEMPLATES]) assert.deepEqual([...templateProblems(t.subject, TEMPLATE_VARS), ...templateProblems(t.body, TEMPLATE_VARS)], [], t.id);
   for (const t of [...TOPICS, ...TOPIC_EXTRAS]) assert.deepEqual(templateProblems(t.text, TOPIC_VARS, { choices: true }), [], t.id);
+  for (const t of TOPICS) for (const v of versionsOf(t.text)) assert.match(v, /\{items\}/, t.id); // every version still names the items
 });
 
 test("the built-in wording gives exactly the emails it gave before (main, Total Supply, paragraphs off)", () => {
@@ -86,7 +100,7 @@ test("route: who may read and change what", async () => {
   assert.equal((await call("GET", null)).status, 401);
   assert.equal((await call("GET", priyanka)).status, 403);
   const list = (await call("GET", ashish)).json.templates as Entry[];
-  assert.equal(list.length, 7 + 19 + 7 + 7 + 3 + 1 + 3 + 1 + 1 + 1); // + the Training Manager login's three (box, login, login when the quote went from Zoho), the Performa email, the certificate email, Total Supply's bank details
+  assert.equal(list.length, 13 + 38 + 13 + 7 + 3 + 1 + 3 + 1 + 1 + 1); // + the Training Manager login's three (box, login, login when the quote went from Zoho), the Performa email, the certificate email, Total Supply's bank details
   assert.equal(list.find((t) => t.key === "tspdf:bank")!.canEdit, false); // Admin only
   assert.equal(list.find((t) => t.key === "quote:new")!.canEdit, true);
   assert.equal(list.find((t) => t.key === "aed_onboarding:0")!.canEdit, false);

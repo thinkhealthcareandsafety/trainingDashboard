@@ -46,10 +46,11 @@ function catalogue(): TemplateEntry[] {
   const quote = (group: "quote" | "ts", list: typeof TEMPLATES): TemplateEntry[] => list.map((t) => ({
     key: `${group}:${t.id}`, group, label: t.label, subject: t.subject, body: t.body, builtin: { subject: t.subject, body: t.body },
     vars: TEMPLATE_VARS, choices: false, adminOnly: false,
+    note: "A line with only OR between two versions: each quote gets one of them (the preview shows one).",
   }));
   const topics: TemplateEntry[] = [...TOPICS, ...TOPIC_EXTRAS].map((t) => ({
     key: `topic:${t.id}`, group: "topic", label: t.label, subject: null, body: t.text, builtin: { subject: null, body: t.text },
-    vars: TOPIC_VARS, choices: true, adminOnly: false, note: "Used on both companies' quotation emails.",
+    vars: TOPIC_VARS, choices: true, adminOnly: false, note: "Used on both companies' quotation emails. To give it more than one version, put a line with only OR between them: each quote gets one.",
   }));
   const flows: TemplateEntry[] = Object.values(MAIL_DEFAULTS).flatMap((m) => m.steps.map((s, i) => ({
     key: `${m._id}:${i}`, group: FLOW_GROUP[m._id], label: s.label, subject: i === 0 ? m.subject : null, body: s.body,

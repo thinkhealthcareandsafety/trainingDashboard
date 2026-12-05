@@ -148,7 +148,7 @@ export function amountInWords(amount: number): string {
 /** The sign-off, for now (owner, 5 Nov: the full signature comes later). */
 export const TS_SIGN = `Warm regards,\n${TS.person}\n${TS.phone}\n${TS.name}`;
 
-/** The same seven templates as the main quote, same ids, with their lines reworded. Editable on the Templates page ("ts:<id>"). */
+/** The same templates as the main quote, same ids, with their lines reworded. Editable on the Templates page ("ts:<id>"). */
 export const TS_TEMPLATES: TextTemplate[] = [
   {
     id: "new", label: "New quotation",
@@ -161,6 +161,16 @@ export const TS_TEMPLATES: TextTemplate[] = [
     body: `{hi}\n\nGood talking to you today, and thanks for making the time. Here's {ref}, as we discussed.\n\n{table}\n\n{topics}\n\nIt comes to {total} with GST[, valid until {valid}]. If I've missed anything from our conversation, tell me and I'll correct it.\n\n{sign}`,
   },
   {
+    id: "site", label: "After a site visit",
+    subject: `{what} after our visit: {ref}`,
+    body: `{hi}\n\nThanks for having us over. Seeing the place made it much easier to work out what you need, and I've attached {ref} based on that.\n\n{table}\n\n{topics}\n\nIt comes to {total} with GST[, valid until {valid}]. Once your team has had a look, tell me if any quantities should change.\n\n{sign}`,
+  },
+  {
+    id: "first", label: "First time customer",
+    subject: `{what}: {ref}`,
+    body: `{hi}\n\nThanks for thinking of us for this. I've attached our {ref} for {company}, with the details below.\n\n{table}\n\n{topics}\n\nIt comes to {total} with GST[, valid until {valid}]. If anything about the products or how we work isn't clear, just call or write and I'll explain.\n\n{sign}`,
+  },
+  {
     id: "revised", label: "Revised quotation",
     subject: `Updated {ref}: {what}`,
     body: `{hi}\n\nI've made the changes we talked about. Here's the updated {ref}.\n\n{table}\n\n{topics}\n\nThe new total is {total} with GST[, valid until {valid}]. Please check it over, and we can move ahead once you're happy with it.\n\n{sign}`,
@@ -171,9 +181,29 @@ export const TS_TEMPLATES: TextTemplate[] = [
     body: `{hi}\n\nThanks for getting in touch again. I've attached {ref}.\n\n{table}\n\n{topics}\n\nIt comes to {total} with GST[, valid until {valid}]. As soon as you confirm, we'll arrange dispatch.\n\n{sign}`,
   },
   {
-    id: "formal", label: "Formal (purchase / tender)",
-    subject: `Supply of {what}: {ref}`,
-    body: `Dear Sir / Madam,\n\nFurther to your enquiry, we enclose our {ref} for the items below.\n\n{table}\n\nThe total amount is {total} inclusive of GST.[ This quotation remains valid until {valid}.] Delivery, payment and other terms are set out in the quotation.\n\nWe await your purchase order, and are glad to answer any questions.\n\nYours faithfully,\n{signature}`,
+    id: "urgent", label: "Needed urgently",
+    subject: `{what} (urgent): {ref}`,
+    body: `{hi}\n\nI know this is needed soon, so here's {ref} straight away.\n\n{table}\n\n{topics}\n\nIt comes to {total} with GST[, valid until {valid}]. Confirm and we'll start on it at once, and I'll keep you updated as it moves.\n\n{sign}`,
+  },
+  {
+    id: "event", label: "Event or short term need",
+    subject: `{what} for your event: {ref}`,
+    body: `{hi}\n\nThanks for asking us about your event. I've attached {ref} with everything on it.\n\n{table}\n\n{topics}\n\nIt comes to {total} with GST[, valid until {valid}]. If anything about the day changes, tell me and we'll work around it.\n\n{sign}`,
+  },
+  {
+    id: "options", label: "Budget friendly",
+    subject: `{what}: {ref}`,
+    body: `{hi}\n\nThanks for telling me your budget. I've attached {ref}, keeping to what you really need without adding cost.\n\n{table}\n\n{topics}\n\nIt comes to {total} with GST[, valid until {valid}]. I can also send a couple of other options at different prices if you'd like to compare.\n\n{sign}`,
+  },
+  {
+    id: "checkin", label: "Checking in after a while",
+    subject: `{what}: {ref}`,
+    body: `{hi}\n\nGood to hear from you again, and I hope things are going well at {company}. Here's {ref}, as you asked.\n\n{table}\n\n{topics}\n\nIt comes to {total} with GST[, valid until {valid}]. If anything else is due for replacing, such as pads or batteries, tell me and I'll add it.\n\n{sign}`,
+  },
+  {
+    id: "reminder", label: "Gentle reminder (resend)",
+    subject: `Checking in on {ref}: {what}`,
+    body: `{hi}\n\nI wanted to check in about our {ref}. I've attached it again so it's easy to find.\n\n{table}\n\n{topics}\n\nIt comes to {total} with GST[, and these prices stay valid until {valid}]. If you need anything changed, such as quantities, models or delivery dates, tell me and I'll update it. I'm also happy to talk it through on a call.\n\n{sign}`,
   },
   {
     id: "short", label: "Short and simple",
@@ -181,9 +211,9 @@ export const TS_TEMPLATES: TextTemplate[] = [
     body: `{hi}\n\nAttached is {ref} for {what}. It comes to {total} with GST[, valid until {valid}].\n\n{table}\n\nAny questions, just ask.\n\n{sign}`,
   },
   {
-    id: "reminder", label: "Gentle reminder (resend)",
-    subject: `Checking in on {ref}: {what}`,
-    body: `{hi}\n\nI wanted to check in about our {ref}. I've attached it again so it's easy to find.\n\n{table}\n\n{topics}\n\nIt comes to {total} with GST[, and these prices stay valid until {valid}]. If you need anything changed, such as quantities, models or delivery dates, tell me and I'll update it. I'm also happy to talk it through on a call.\n\n{sign}`,
+    id: "formal", label: "Formal (purchase / tender)",
+    subject: `Supply of {what}: {ref}`,
+    body: `Dear Sir / Madam,\n\nFurther to your enquiry, we enclose our {ref} for the items below.\n\n{table}\n\nThe total amount is {total} inclusive of GST.[ This quotation remains valid until {valid}.] Delivery, payment and other terms are set out in the quotation.\n\nWe await your purchase order, and are glad to answer any questions.\n\nYours faithfully,\n{signature}`,
   },
 ];
 
