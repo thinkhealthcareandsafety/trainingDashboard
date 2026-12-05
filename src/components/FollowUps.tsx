@@ -8,7 +8,7 @@ import { type BoardKind, boardsFor, hasFullAccess, isAdmin } from "@/lib/roles";
 import { fmtDate, fmtINR } from "@/lib/dates";
 import { useStore } from "@/lib/store";
 import { useSession } from "@/lib/session";
-import { Avatar, Modal, Segmented, btn, inputCls } from "./ui";
+import { Avatar, InfoTip, Modal, MoreMenu, Segmented, btn, inputCls } from "./ui";
 import { HeaderStrip } from "./AppShell";
 import { GAP_PX, SlideButton, useColumnWindow, useFitHeight } from "./columnWindow";
 import { AedCardModal } from "./followups/AedModal";
@@ -474,9 +474,11 @@ function MergeAll({ cards, member }: { cards: Map<string, CardView>; member: Mem
 type ClearTarget = { key: string; label: string; sub?: string; ids: string[]; count: number };
 
 /** Works on the board that's open: its cards only, so clearing an AedSmartx card leaves the training card's log alone. */
-function ClearLogs({ member, cards, boardName }: { member: Member; cards: Map<string, CardView>; boardName: string }) {
+function ClearLogs({ member, cards, boardName, opened, onClosed }: { member: Member; cards: Map<string, CardView>; boardName: string; opened?: boolean; onClosed?: () => void }) {
   const { cardEvents, clearCardEvents, toast } = useStore();
-  const [open, setOpen] = useState(false);
+  // `opened`: opened from the board's ⋯ menu (5 Dec) — no button of its own.
+  const [ownOpen, setOpen] = useState(false);
+  const open = opened ?? ownOpen;
   // Opens on one deal cycle — "Everything" is a deliberate choice, and needs "Confirm" typed.
   const [scope, setScope] = useState<"all" | "customer" | "cycle">("cycle");
   const [confirmText, setConfirmText] = useState("");
@@ -485,7 +487,7 @@ function ClearLogs({ member, cards, boardName }: { member: Member; cards: Map<st
   const [pin, setPin] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const close = useCallback(() => { setOpen(false); setPin(""); setError(""); setQuery(""); setPicked(null); setScope("cycle"); setConfirmText(""); }, []);
+  const close = useCallback(() => { setOpen(false); onClosed?.(); setPin(""); setError(""); setQuery(""); setPicked(null); setScope("cycle"); setConfirmText(""); }, [onClosed]);
   const confirmed = scope !== "all" || confirmText.trim().toLowerCase() === "confirm";
 
   // Cards added to Potential training are never cleared, so they don't count.
@@ -557,10 +559,10 @@ function ClearLogs({ member, cards, boardName }: { member: Member; cards: Map<st
 
   return (
     <>
-      <button className={`${btn.danger} !h-8 !px-3`} onClick={() => setOpen(true)} title="Clear the change log (admin, PIN required)">
+      {opened === undefined && <button className={`${btn.danger} !h-8 !px-3`} onClick={() => setOpen(true)} title="Clear the change log (admin, PIN required)">
         <svg viewBox="0 0 20 20" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden><rect x="4.5" y="9" width="11" height="8" rx="1.5" /><path d="M7 9V6.5a3 3 0 0 1 6 0V9" /></svg>
         Clear logs
-      </button>
+      </button>}
       <Modal open={open} onClose={close} title="Clear logs" wide>
         <form onSubmit={submit}>
           <Segmented
@@ -670,6 +672,7 @@ function Board({ member, onSignOut, initialQuery, initialOpen, only, tabs }: { m
   // overdue invoices sit in Invoice sent, the other columns are empty.
   const shownStages = stages;
   const [showDeleted, setShowDeleted] = useState(false);
+  const [clearOpen, setClearOpen] = useState(false); // Clear logs, opened from ⋯ (admin)
   // Logistics: "Unhide cards" shows the AED cards Arti hid, so one can be opened and brought back.
   const [showHidden, setShowHidden] = useState(false);
   // The Sales board opens on this week (owner, 3 Nov: "by default it should show this week"); × shows everything. The
@@ -802,9 +805,9 @@ function Board({ member, onSignOut, initialQuery, initialOpen, only, tabs }: { m
       {/* One board on another page: no title or count line (the columns carry the counts); tabs and Clear logs go in the toolbar. */}
       {!only && <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          {!only && <h1 className="text-[20px] font-semibold leading-tight tracking-tight">{aedMode ? "AedSmartx Training" : fulfilMode ? "Fulfillment" : logiMode ? "Logistics" : fireMode ? "Fire Safety" : salesMode ? "Sales" : "Follow-ups"}</h1>}
-          <p className="text-[12.5px] text-muted">
-            {salesMode ? (
+          {/* The counts line moved behind ⓘ (5 Dec): each column already shows its own count. */}
+          <h1 className="flex items-center gap-2 text-[20px] font-semibold leading-tight tracking-tight">{aedMode ? "AedSmartx Training" : fulfilMode ? "Fulfillment" : logiMode ? "Logistics" : fireMode ? "Fire Safety" : salesMode ? "Sales" : "Follow-ups"}
+            <InfoTip label="Counts on this board" text={<>{salesMode ? (
               <>
                 {overdueMode && overdue ? <>{salesCols.s_invoice.length} overdue invoices · {fmtINR(overdue.owed, true)} owed in all · most overdue first</> : <>
                 {!fireMode && <>{salesCols.s_lead.length.toLocaleString("en-IN")} potential customers · </>}{salesCols.s_quote.length} quotations · {salesCols.s_pi.length} performa invoices · {salesCols.s_invoice.length} invoices · {salesCols.s_paid.length} payments · {salesCols.s_lost.length} lost</>}
@@ -828,11 +831,10 @@ function Board({ member, onSignOut, initialQuery, initialOpen, only, tabs }: { m
             ) : <>
             {leads.length.toLocaleString("en-IN")} potential leads · {quotes.length} quotations · {pis.length} performa invoices · {scheduled.length} scheduled · {completed.length} completed · {invoiced.length} invoices · {paid.length} payments · {lost.length} lost · {potential.length} potential
             {data?.windowStart && <> · documents since {fmtDate(data.windowStart, { day: "numeric", month: "short", year: "numeric" })}</>}
-            </>}
-          </p>
+            </>}</>} />
+          </h1>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
-          {isAdmin(member) && <ClearLogs member={member} boardName={BOARD_LABEL[boardKind]} cards={(aedMode ? aedBoard?.cards : fulfilMode ? fulBoard?.cards : logiMode ? logiBoard?.cards : salesMode ? salesBoard?.cards : undefined) ?? board.cards} />}
           {/* The same top-right tools as every page (owner, 23 Nov: Sync now, the palette, Sign out). */}
           {!only && <HeaderStrip onSignOut={onSignOut} />}
         </div>
@@ -844,18 +846,9 @@ function Board({ member, onSignOut, initialQuery, initialOpen, only, tabs }: { m
             <svg viewBox="0 0 20 20" className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-faint" fill="none" stroke="currentColor" strokeWidth="1.6"><circle cx="9" cy="9" r="5.5" /><path d="M13.5 13.5 17 17" strokeLinecap="round" /></svg>
             <input className={`${inputCls} !h-9 pl-8 text-[13px]`} placeholder="Search name, alias, phone, email, quote no." value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
-          {(boardKind === "training" || salesMode) && deletedCount > 0 && (
-            <label className="inline-flex items-center gap-2 text-[13px] text-muted">
-              <input type="checkbox" className="size-3.5 accent-[var(--brand)]" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} />
-              Show deleted ({deletedCount})
-            </label>
-          )}
-          {logiMode && hiddenCount > 0 && (
-            <label className="inline-flex items-center gap-2 text-[13px] text-muted" title="Show the AED cards that were hidden — open one to bring it back">
-              <input type="checkbox" className="size-3.5 accent-[var(--brand)]" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} />
-              Unhide cards ({hiddenCount})
-            </label>
-          )}
+          {/* While on, the deleted / hidden cards say so here, with a way back (the switch itself is in ⋯, 5 Dec). */}
+          {showDeleted && (boardKind === "training" || salesMode) && deletedCount > 0 && <button type="button" onClick={() => setShowDeleted(false)} className="inline-flex h-8 items-center gap-1.5 rounded-full bg-brand-soft px-3 text-[13px] font-medium text-brand">Showing deleted ({deletedCount}) <span aria-hidden>×</span></button>}
+          {showHidden && logiMode && hiddenCount > 0 && <button type="button" onClick={() => setShowHidden(false)} className="inline-flex h-8 items-center gap-1.5 rounded-full bg-brand-soft px-3 text-[13px] font-medium text-brand">Showing hidden cards ({hiddenCount}) <span aria-hidden>×</span></button>}
           {!overdueMode && <DateFilterButton value={dateFilter} onChange={setDateFilter} />}
           {salesMode && overdue && (
             <button type="button" onClick={() => setOverdueOnly((v) => !v)} aria-pressed={overdueMode}
@@ -870,7 +863,12 @@ function Board({ member, onSignOut, initialQuery, initialOpen, only, tabs }: { m
           <div className="ml-auto flex min-w-0 max-w-full items-center gap-2 text-[12px] text-muted">
             {/* Sync now, last and next sync live in the sidebar (every page); the board only flags a problem. */}
             {sync?.error && <span className="text-high">Zoho sync issue: {sync.error}</span>}
-            {only && isAdmin(member) && <ClearLogs member={member} boardName={BOARD_LABEL[boardKind]} cards={(aedMode ? aedBoard?.cards : fulfilMode ? fulBoard?.cards : logiMode ? logiBoard?.cards : salesMode ? salesBoard?.cards : undefined) ?? board.cards} />}
+            <MoreMenu items={[
+              { label: showDeleted ? `Hide deleted cards (${deletedCount})` : `Show deleted cards (${deletedCount})`, onClick: () => setShowDeleted(!showDeleted), hidden: !((boardKind === "training" || salesMode) && deletedCount > 0) },
+              { label: showHidden ? `Hide hidden cards (${hiddenCount})` : `Unhide cards (${hiddenCount})`, onClick: () => setShowHidden(!showHidden), hidden: !(logiMode && hiddenCount > 0) },
+              { label: "Clear logs…", onClick: () => setClearOpen(true), danger: true, hidden: !isAdmin(member) },
+            ]} />
+            {isAdmin(member) && clearOpen && <ClearLogs member={member} boardName={BOARD_LABEL[boardKind]} cards={(aedMode ? aedBoard?.cards : fulfilMode ? fulBoard?.cards : logiMode ? logiBoard?.cards : salesMode ? salesBoard?.cards : undefined) ?? board.cards} opened onClosed={() => setClearOpen(false)} />}
             <span className="inline-flex items-center gap-1">
               <SlideButton dir="left" disabled={offset === 0} onClick={() => move(-1)} />
               <SlideButton dir="right" disabled={offset >= maxOffset} onClick={() => move(1)} />

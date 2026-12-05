@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SprintCard, SprintColumn, SprintComment, SprintsBoard as Board, SprintsMeta } from "@/lib/sprintsRules";
 import { filterByPeople, localDate, newTaskDates, NO_ONE, peopleOnBoard } from "@/lib/sprintsRules";
-import { Avatar, Skeleton, btn } from "./ui";
+import { Avatar, MoreMenu, Skeleton, btn } from "./ui";
 
 /*
  * Sprints (owner, 18 Nov: "a working Zoho Sprints connected to our Sprints, whatever we change here changes in Zoho
@@ -135,10 +135,8 @@ export function SprintsBoard() {
         <span className="flex-1" />
         {cols && b?.seesAll !== false && <PeopleFilter options={peopleOnBoard(cols, meta.people ?? [], who)} value={who} onChange={setWho} />}
         {b && <span className="num hidden text-[12.5px] text-faint sm:inline">Updated {new Date(b.fetchedAt).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}</span>}
-        <a href={b?.boardUrl ?? "https://sprints.zoho.in/workspace/thinkhealth#P5/board"} target="_blank" rel="noreferrer" className={btn.ghost}>
-          Open in Zoho Sprints
-          <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M6 3h7v7M13 3 4 12" /></svg>
-        </a>
+        {/* Rarely used (5 Dec): the board in Zoho Sprints, behind ⋯. */}
+        <MoreMenu items={[{ label: "Open in Zoho Sprints ↗", href: b?.boardUrl ?? "https://sprints.zoho.in/workspace/thinkhealth#P5/board" }]} />
         {sprint && <button type="button" onClick={() => setOpen({})} className={btn.primary}>+ New task</button>}
       </div>
       {data.error && <p className="rounded-xl bg-high-bg px-4 py-3 text-[13px] text-high">{data.error}</p>}

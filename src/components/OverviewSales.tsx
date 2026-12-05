@@ -8,7 +8,7 @@ import { OverviewChart } from "./OverviewChart";
 import { OverviewFyChart } from "./OverviewFyChart";
 import { OverviewYears } from "./OverviewYears";
 import type { BoardTraining } from "@/lib/types";
-import { Skeleton } from "./ui";
+import { MoreMenu, Skeleton } from "./ui";
 import { useSession } from "@/lib/session";
 import { isAdmin, overviewSelf } from "@/lib/roles";
 import { loadMain } from "@/lib/pageFirst";
@@ -21,14 +21,13 @@ function SendReport() {
     const r = await fetch("/api/cron/report", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "daily" }) }).then((x) => x.json()).catch(() => ({ error: "Couldn't reach the server" }));
     setState(r.error ? r.error : "sent");
   };
+  // Admin, rarely used (5 Dec): behind ⋯; it still says here when it went, or what went wrong.
   return (
     <span className="flex items-center gap-2 text-[12.5px]">
-      <button type="button" disabled={state === "busy"} onClick={send} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line px-3 text-[13px] font-medium text-ink-2 hover:bg-surface-2 disabled:opacity-60" title="Emails today's summary to sshah@thinkhealth.in now. It also goes by itself at 7 pm (Mon–Sat), and the monthly one on the month's last day">
-        {state === "busy" && <svg viewBox="0 0 24 24" width="13" height="13" className="animate-spin" aria-hidden><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeOpacity="0.25" strokeWidth="3" /><path d="M21 12a9 9 0 0 0-9-9" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" /></svg>}
-        {state === "busy" ? "Sending…" : "Email the report now"}
-      </button>
-      {state === "sent" && <span className="text-low">Sent to sshah@thinkhealth.in</span>}
+      {state === "busy" && <span className="text-muted">Sending the report…</span>}
+      {state === "sent" && <span className="text-low">Report sent</span>}
       {state && state !== "busy" && state !== "sent" && <span className="max-w-[260px] truncate text-high" title={state}>{state}</span>}
+      <MoreMenu items={[{ label: "Email today's report now", onClick: () => void send(), disabled: state === "busy" }]} />
     </span>
   );
 }

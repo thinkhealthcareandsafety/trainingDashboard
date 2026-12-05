@@ -10,7 +10,7 @@ import { newId, useStore } from "@/lib/store";
 import { useSession } from "@/lib/session";
 import { boardsFor, canEditEntry, canSeeTraining, entryOverdue, isAdmin, ownsEntry, ownsTraining, seesWholeCalendar } from "@/lib/roles";
 import { WhatsAppSetup } from "./WhatsAppSetup";
-import { Combobox, IconButton, Segmented, btn, inputCls } from "./ui";
+import { Combobox, IconButton, InfoTip, MoreMenu, Segmented, btn, inputCls } from "./ui";
 import {
   type CertChoice, ChangeLog, DocsSection, DueChip, FormRow, Header, NotesPanel, type PeopleChoice, Row, ScheduleRows, Section, Shell, TrainingSection,
   MAX_DATE, certAndPeopleEvents, certOf, dateAllowed, dateProblem, maxTrainingDate, minTrainingDate, peopleStart, scheduleMissing, scheduleText, trainingDateEvents,
@@ -406,7 +406,8 @@ export function FullCalendar({ initialDate, openCard, openEntry }: { initialDate
               {people.some((p) => p.key === EXTERNAL_KEY) && <option value={EXTERNAL_KEY}>External trainers</option>}
             </select>
           )}
-          {member && isAdmin(member) && <button className={btn.ghost} onClick={() => setWhatsApp(true)} title="WhatsApp reminders (Anantya)">WhatsApp</button>}
+          {/* Admin-only, rarely used (5 Dec): WhatsApp reminders behind ⋯. */}
+          <MoreMenu items={[{ label: "WhatsApp reminders (Anantya)…", onClick: () => setWhatsApp(true), hidden: !(member && isAdmin(member)) }]} />
           <button className={btn.primary} onClick={() => setOpen({ add: selected })}><span aria-hidden>+</span> New</button>
         </div>
         {whatsApp && <WhatsAppSetup onClose={() => setWhatsApp(false)} />}
@@ -483,7 +484,7 @@ export function FullCalendar({ initialDate, openCard, openEntry }: { initialDate
             );
           })}
           <span className="inline-flex items-center gap-1.5"><span className="size-1.5 rounded-full bg-high" />Day passed — mark it completed</span>
-          <span className="ml-auto hidden text-faint md:inline">Double-click a day or press N to add · drag a meeting to move it</span>
+          <span className="ml-auto hidden md:inline-flex"><InfoTip label="Calendar shortcuts" text="Double-click a day or press N to add · drag a meeting to move it" /></span>
         </div>
       </section>
 

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PoView } from "@/lib/poIntakeServer";
 import { ORDER_STAGES, PO_STEPS, orderShipState, orderStage, stepOf, waitTone, waitingDays, type OrderStage } from "@/lib/poIntake";
-import { Skeleton } from "../ui";
+import { MoreMenu, Skeleton } from "../ui";
 import { API, Busy, ConnectMailbox, type Item, MAILBOX, Spinner, type Sure, SureshipBar, day, post } from "./parts";
 import { OrderPane, Progress } from "./OrderPane";
 
@@ -184,12 +184,16 @@ export function OrdersView({ tabs, openFirst }: { tabs?: React.ReactNode; openFi
         <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted">
           {data?.mail.connected && (
             <span className="inline-flex items-center gap-1" title={`New POs are read from ${MAILBOX}`}>
-              <span className="size-1.5 rounded-full bg-low" aria-hidden />po@ · {ago(data.mail.at) || "not yet"}
-              <button type="button" onClick={() => void checkNow()} disabled={checking} className="press rounded-full px-1.5 py-0.5 font-semibold text-brand hover:bg-brand-soft">{checking ? <Spinner size={11} /> : "Check"}</button>
+              <span className="size-1.5 rounded-full bg-low" aria-hidden />po@ · {checking ? <Spinner size={11} /> : ago(data.mail.at) || "not yet"}
             </span>
           )}
           {data && <SureshipBar s={data.sureship} onDone={() => load(false)} />}
-          <button type="button" aria-pressed={hidden} onClick={() => setHidden(!hidden)} className={`press rounded-full px-1.5 py-0.5 ${hidden ? "font-semibold text-brand" : "hover:text-ink"}`}>{hidden ? "Hide removed" : "Removed"}</button>
+          {hidden && <button type="button" aria-pressed onClick={() => setHidden(false)} className="press inline-flex items-center gap-1 rounded-full bg-brand-soft px-2.5 py-0.5 font-semibold text-brand">Showing removed <span aria-hidden>×</span></button>}
+          {/* Rarely used (5 Dec): check the mailbox now, removed orders. */}
+          <MoreMenu items={[
+            { label: checking ? "Checking po@…" : "Check po@ for new POs now", onClick: () => void checkNow(), disabled: checking, hidden: !data?.mail.connected },
+            { label: hidden ? "Hide removed orders" : "Show removed orders", onClick: () => setHidden(!hidden) },
+          ]} />
         </div>
       </div>
       {data?.stale && !note && <p className="text-[12.5px] text-muted" role="status">Updating…</p>}

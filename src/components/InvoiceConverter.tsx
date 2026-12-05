@@ -7,7 +7,7 @@ import type { ConvCustomer, ConvInvoice, ConvPi } from "@/lib/invoiceConverterRu
 import { EWAY_OVER, PART_LABEL, blocksWithPis, latestBlocks, type MergePart } from "@/lib/invoiceConverterRules";
 import type { PoLog, PoRun } from "@/lib/poLog";
 import { PoScanLog, type ScanNow } from "./PoScanLog";
-import { Skeleton, toneOf } from "./ui";
+import { MoreMenu, Skeleton, toneOf } from "./ui";
 
 /*
  * The Invoice Converter (owner, 17 Nov): each customer and all their invoices; for each invoice the Purchase Order (its
@@ -207,11 +207,12 @@ export function InvoiceConverter() {
         <input className="h-11 w-full max-w-sm rounded-full border border-line bg-surface px-5 text-[14px] text-ink placeholder:text-muted focus:border-brand focus:outline-none focus:ring-4 focus:ring-brand/15" placeholder="Search a customer, invoice or PO number" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />
         <button type="button" onClick={() => void findPos()} className="press h-11 shrink-0 rounded-full bg-brand px-5 text-[13.5px] font-semibold text-brand-ink shadow-[0_6px_16px_-8px_color-mix(in_srgb,var(--brand)_70%,transparent)] hover:brightness-110 disabled:opacity-60" title="Look in the WorkDrive PO folder for PDFs carrying these invoices' PO numbers">{scan.busy ? <Busy text="Finding POs…" /> : "Find POs"}</button>
         {foundCount > 0 && <button type="button" aria-pressed={filtering} onClick={() => setOnlyFound(!filtering)} className={`press num h-11 shrink-0 rounded-full px-5 text-[13.5px] font-semibold ${filtering ? "bg-brand-soft text-brand ring-1 ring-brand/40" : "bg-surface text-ink shadow-card hover:bg-surface-2"}`}>{foundCount} PO{foundCount === 1 ? "" : "s"} found{filtering ? " ✕" : ""}</button>}
-        {log === "" && <button type="button" onClick={() => setLog("open")} className="press h-11 shrink-0 rounded-full px-4 text-[13.5px] font-medium text-muted hover:bg-surface hover:text-ink">Scan log</button>}
         {log === "" && scan.text && <span className={`num text-[13px] ${scan.bad ? "text-high" : "text-muted"}`} role="status">{scan.text}</span>}
         {log !== "" && <PoScanLog now={scan} run={run} small={log === "small"} onSmall={smallLog} onClose={() => setLog("")} />}
-        {data && data.pending > 0 && <span className="inline-flex items-center gap-1.5 text-[13px] text-muted"><Spinner />Reading e-way bills and attachments from Zoho · {data.pending} left</span>}
-        <div className="ml-auto inline-flex shrink-0 rounded-full bg-surface p-1 shadow-card" role="group" aria-label="Show">
+        {data && data.pending > 0 && <span className="inline-flex items-center gap-1.5 text-[13px] text-muted" title="Reading e-way bills and attachments from Zoho"><Spinner />Reading from Zoho · {data.pending} left</span>}
+        {/* Rarely used (5 Dec): the PO scan log sits behind ⋯. */}
+        <MoreMenu className="ml-auto" items={[{ label: "PO scan log", onClick: () => setLog("open"), hidden: log !== "" }]} />
+        <div className={`${log !== "" ? "ml-auto " : ""}inline-flex shrink-0 rounded-full bg-surface p-1 shadow-card`} role="group" aria-label="Show">
           {([["customers", "By customer"], ["latest", "Latest"]] as const).map(([v, t]) => (
             <button key={v} type="button" aria-pressed={view === v} onClick={() => pickView(v)} className={`h-9 rounded-full px-4 text-[13px] font-semibold ${view === v ? "bg-brand-soft text-brand" : "text-muted hover:text-ink"}`}>{t}</button>
           ))}
